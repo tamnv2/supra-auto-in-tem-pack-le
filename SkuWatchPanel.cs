@@ -39,12 +39,14 @@ internal sealed class SkuWatchPanel : UserControl
         root.Controls.Add(_status,0,1);
         _grid.Columns.Add("STT","STT");
         _grid.Columns.Add("SKU","SKU");
+        _grid.Columns.Add("ProductName","Tên sản phẩm");
         _grid.Columns.Add("Added","Thời gian thêm");
         _grid.Columns.Add("Updated","Sửa lần cuối");
-        _grid.Columns[0].FillWeight=13;
-        _grid.Columns[1].FillWeight=35;
-        _grid.Columns[2].FillWeight=26;
-        _grid.Columns[3].FillWeight=26;
+        _grid.Columns[0].FillWeight=7;
+        _grid.Columns[1].FillWeight=17;
+        _grid.Columns[2].FillWeight=36;
+        _grid.Columns[3].FillWeight=20;
+        _grid.Columns[4].FillWeight=20;
         root.Controls.Add(_grid,0,2);
         Controls.Add(root);
         add.Click+=(_,_)=>Change("ADD");
@@ -71,7 +73,7 @@ internal sealed class SkuWatchPanel : UserControl
             _grid.Rows.Clear();
             var index=0;
             foreach(var row in rows)
-                _grid.Rows.Add(++index,row.SKU,row.AddedAt.ToString("dd/MM/yyyy HH:mm:ss"),
+                _grid.Rows.Add(++index,row.SKU,row.ProductName??"",row.AddedAt.ToString("dd/MM/yyyy HH:mm:ss"),
                     row.UpdatedAt.ToString("dd/MM/yyyy HH:mm:ss"));
             _status.Text=$"Danh sách lưu trên máy này: {rows.Count} SKU. Chỉ đối chiếu khi quét SO; không sửa dữ liệu WMS.";
         }

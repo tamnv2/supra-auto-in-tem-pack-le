@@ -502,18 +502,11 @@ internal sealed class WmsBrowser : UserControl
             var core=await EnsureSkuViewAsync();
             core.Navigate("https://wms-supra.winmart.vn/sft3/app/saleorder/details/"+
                 Uri.EscapeDataString(so)+"?PickType=PickOrder");
-            if(watched.Count==0)
-            {
-                // Opening the third SO tab is still required, but an empty watch
-                // list needs no DOM traversal or pagination to find matches.
-                result.state="EMPTY_WATCH";
-                result.reason="WATCH_LIST_EMPTY";
-                return result;
-            }
             var query=JsonSerializer.Serialize(watched.ToArray());
             var serializedSo=JsonSerializer.Serialize(so);
             var watch=System.Diagnostics.Stopwatch.StartNew();
             var seenEnd=0;
+            var expectedTotal=0;
             var pages=0;
             var matches=new List<SkuWatchMatch>();
             string lastReason="LOADING";
@@ -570,6 +563,12 @@ internal sealed class WmsBrowser : UserControl
                     lastReason="PAGE_ROWS_MISMATCH";
                     break;
                 }
+                if(expectedTotal!=0 && peek.total!=expectedTotal)
+                {
+                    lastReason="PAGE_TOTAL_CHANGED";
+                    break;
+                }
+                expectedTotal=peek.total;
                 seenEnd=peek.end;
                 pages++;
                 matches.AddRange(peek.matches);

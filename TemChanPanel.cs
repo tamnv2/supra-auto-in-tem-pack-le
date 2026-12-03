@@ -47,6 +47,8 @@ internal sealed class TemChanPanel : UserControl
     private bool _manualPrinterApproval;
     private TableLayoutPanel? _commandContainer;
     private TableLayoutPanel? _shell;
+    public event Action? PrintRecorded;
+    public event Action? SkuNamesLearned;
     public bool PrinterReady=>_printerReady;
     public bool OperatorReady=>_manualPrinterApproval;
     public void PrinterProgress(string message)
@@ -501,28 +503,6 @@ internal sealed class TemChanPanel : UserControl
             _workClock.ElapsedMilliseconds);
     }
 
-    // Display the audit as soon as it finishes without delaying carton verification
-    // or hiding the operator's three approved buttons. A failed scan stays explicit.
-    private static async Task UpdateSkuPromptAsync(
-        Task<SkuAuditResult> scan,CartonConfirmationDialog prompt)
-    {
-        try
-        {
-            var result=await scan;
-            if(!prompt.IsDisposed)prompt.UpdateSkuAudit(result);
-        }
-        catch(OperationCanceledException)
-        {
-            if(!prompt.IsDisposed)
-                prompt.UpdateSkuAudit(new SkuAuditResult{reason="CANCELLED"});
-        }
-        catch
-        {
-            if(!prompt.IsDisposed)
-                prompt.UpdateSkuAudit(new SkuAuditResult{reason="SKU_SCAN_FAILED"});
-        }
-    }
-
     private async Task RunAsync()
     {
         if(_busy || _uncertain)
@@ -560,6 +540,8 @@ internal sealed class TemChanPanel : UserControl
         _supraReady.Visible=true;
         _supraReady.Enabled=false;
         _correctionDone.Visible=false;
+        Task<SkuAuditResult>? activeSkuScan=null;
+        DateTime confirmedAt=default;
         bool printIssued=false;
         bool correctionMayHaveSubmitted=false;
         int? expectedAfterCorrection=null;
@@ -590,6 +572,7 @@ internal sealed class TemChanPanel : UserControl
                     _log.Trace("SKU","WATCH_LIST_READ","ERROR");
                     skuScan=Task.FromResult(new SkuAuditResult{reason="WATCH_LIST_UNAVAILABLE"});
                 }
+                activeSkuScan=skuScan;
                 var p=await WaitAsync(so,x=>x.statusKnown && x.tabReady && x.skuKnown,
                     "Mở trang chi tiết / đọc trạng thái",30,ct);
                 if(!p.statusValid)
@@ -632,6 +615,20 @@ internal sealed class TemChanPanel : UserControl
                     expectedAfterCorrection=null;
                     pendingCorrection=null;
                 }
+                // Both independent reads must complete before the operator sees any
+                // confirmation (including the no-match case). No fixed extra delay.
+                _state.Text="ĐANG KIỂM TRA SKU · Chưa in tem";
+                var skuAudit=await skuScan;
+                ct.ThrowIfCancellationRequested();
+                if(skuAudit.state!="OK" || skuAudit.totalRows<1)
+                    throw new TemChanStop("Không hoàn tất kiểm tra SKU. Quét lại SO để thử lại; chưa gửi lệnh in.");
+                try { _skuWatch.LearnNames(skuAudit.matches); }
+                catch(Exception)
+                {
+                    _log.Trace("SKU","WATCH_NAMES_WRITE","ERROR");
+                    throw new TemChanStop("Không lưu được tên sản phẩm trong danh sách SKU. Kiểm tra dữ liệu máy rồi thử lại.");
+                }
+                SkuNamesLearned?.Invoke();
                 // Never equate SKU count with cartons until the WMS range agrees.
                 bool countMatchesOneSku=p.skuCount!=1 || (p.total==1 && p.finish==1);
                 bool canPrint=p.rangeValid && p.fullRange && countMatchesOneSku;
@@ -660,9 +657,8 @@ internal sealed class TemChanPanel : UserControl
                 {
                     using var prompt=new CartonConfirmationDialog(
                         heading,countText,instructions,canPrint);
-                    // Scan completion updates the horizontal warning inside this
-                    // modal. Operator can press OK even with a matched SKU.
-                    _=UpdateSkuPromptAsync(skuScan,prompt);
+                    // Render the completed warning before showing the modal.
+                    prompt.UpdateSkuAudit(skuAudit);
                     prompt.ShowDialog(this);
                     ct.ThrowIfCancellationRequested();
                     if(prompt.Decision==CartonDecision.Exit)
@@ -713,6 +709,7 @@ internal sealed class TemChanPanel : UserControl
                     }
                     if(!canPrint)
                         throw new TemChanStop("Số kiện/phạm vi WMS không hợp lệ. Không in.");
+                    confirmedAt=DateTime.Now;
                     break;
                 }
                 if(needRecheck)continue;
@@ -735,6 +732,18 @@ internal sealed class TemChanPanel : UserControl
                 printIssued=true;
                 _log.Trace("EVEN","PRINT_MAY_HAVE_ISSUED","UNCERTAIN",_workClock.ElapsedMilliseconds);
                 await ExecuteAsync("PRINT_LABEL",so,ct);
+                // Only a positively acknowledged dispatch is recorded, using the
+                // operator's earlier confirmation time and verified final count.
+                try
+                {
+                    new EvenPrintStore(_log.Root).Append(new EvenPrintEntry(confirmedAt,so,readback.finish));
+                }
+                catch(Exception)
+                {
+                    _log.Trace("EVEN","PRINT_RECORD_WRITE","ERROR");
+                    throw new TemChanStop("Đã gửi lệnh in nhưng không lưu được lịch sử. Kiểm tra dữ liệu máy.");
+                }
+                PrintRecorded?.Invoke();
                 Step("Đã gửi thao tác In Nhãn; chờ WMS đóng hộp thoại.");
                 await WaitAsync(so,x=>!x.dialogOpen,
                     "WMS xác nhận đóng hộp thoại",25,ct);
@@ -795,6 +804,12 @@ internal sealed class TemChanPanel : UserControl
             _workClock.Stop();
             _correctionGate=null;
             _correctionDone.Visible=false;
+            // Do not let an aborted SKU scan continue into the next SO.
+            _printCancel?.Cancel();
+            if(activeSkuScan!=null)
+            {
+                try { await activeSkuScan; } catch { }
+            }
             _printCancel?.Dispose();
             _printCancel=null;
             _busy=false;

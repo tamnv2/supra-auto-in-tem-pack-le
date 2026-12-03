@@ -78,7 +78,7 @@ internal sealed class CartonConfirmationDialog : Form
             if(audit is null)
             {
                 AddNotice("ĐANG ĐỐI CHIẾU SKU...",Color.FromArgb(53,76,101),
-                    "Hệ thống đang đọc THÔNG TIN CHÍNH. Có thể xác nhận hoặc sửa số kiện.");
+                    "Hệ thống đang đọc THÔNG TIN CHÍNH.");
                 return;
             }
             if(audit.state=="EMPTY_WATCH")

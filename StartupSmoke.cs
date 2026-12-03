@@ -78,6 +78,40 @@ internal static class StartupSmoke
                 if(ws.Cell(3,5).HasFormula)
                     throw new Exception("CARTON_XLSX_FORMULA");
             }
+            var skuStore=new SkuWatchStore(tmp);
+            File.WriteAllText(Path.Combine(tmp,"sku-watch.json"),
+                """[{"SKU":"TEST123","AddedAt":"2026-12-03T07:00:00","UpdatedAt":"2026-12-03T07:00:00"}]""");
+            if(!string.IsNullOrEmpty(skuStore.Items().Single().ProductName))
+                throw new Exception("SKU_LEGACY_NAME");
+            skuStore.LearnNames([new SkuWatchMatch{sku="TEST123",productName="Sản phẩm thử"}]);
+            var learned=new SkuWatchStore(tmp).Items().Single();
+            if(learned.ProductName!="Sản phẩm thử" || learned.AddedAt!=new DateTime(2026,12,3,7,0,0))
+                throw new Exception("SKU_NAME_PERSIST");
+            skuStore.LearnNames([new SkuWatchMatch{sku="TEST123",productName="Sản phẩm thử"}]);
+            if(skuStore.Items().Single().UpdatedAt!=learned.UpdatedAt)
+                throw new Exception("SKU_NAME_NOOP");
+            skuStore.Edit("TEST123","TEST124");
+            if(!string.IsNullOrEmpty(skuStore.Items().Single().ProductName))
+                throw new Exception("SKU_EDIT_NAME_RESET");
+            var evenStore=new EvenPrintStore(tmp);
+            var printAt=new DateTime(2026,12,3,8,41,15);
+            evenStore.Append(new EvenPrintEntry(printAt,"SO12345678",5));
+            evenStore.Append(new EvenPrintEntry(printAt.AddSeconds(2),"SO12345678",7));
+            evenStore.Append(new EvenPrintEntry(printAt.AddDays(1),"SO12345679",3));
+            var prints=new EvenPrintStore(tmp).ForDay(printAt);
+            if(prints.Count!=2 || prints[0].ConfirmedAt!=printAt || prints[1].Cartons!=7 ||
+                !File.Exists(Path.Combine(evenStore.DirectoryPath,"2026-12-03.jsonl")))
+                throw new Exception("EVEN_PRINT_DAY_PERSIST");
+            var evenFile=Path.Combine(tmp,"even-print.xlsx");
+            evenStore.ExportDay(evenFile,printAt);
+            using(var book=new XLWorkbook(evenFile))
+            {
+                var ws=book.Worksheet("Lịch sử in tem");
+                if(ws.LastRowUsed()?.RowNumber()!=3 || ws.Cell(2,2).GetDateTime()!=printAt.Date ||
+                    ws.Cell(2,3).GetTimeSpan()!=printAt.TimeOfDay || ws.Cell(2,4).GetString()!="SO12345678" ||
+                    ws.Cell(3,5).GetDouble()!=7)
+                    throw new Exception("EVEN_PRINT_XLSX");
+            }
             var checkpointId=Guid.NewGuid().ToString("N");
             var checkpoint=new HistoryRow("15/10/2026","09:00:00","09:00:03",3,
                 "Người thử A","","","IN_PROGRESS"){AttemptId=checkpointId,Phase="START"};

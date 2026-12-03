@@ -28,6 +28,7 @@ public sealed class MainForm : Form
     private readonly TabPage _operationTab=new("NGHIỆP VỤ");
     private readonly TabPage _temChanTab=new("IN TEM CHẴN");
     private readonly TabPage _skuWatchTab=new("SKU CẦN KIỂM TRA");
+    private readonly TabPage _evenPrintHistoryTab=new("LỊCH SỬ IN TEM");
     private readonly TabPage _settingsTab=new("CÀI ĐẶT");
     private TemChanPanel? _temChanPanel;
     private bool _temChanMode;
@@ -224,12 +225,12 @@ public sealed class MainForm : Form
             {
                 form.SwitchOperation(true,initial:i==0);
                 Application.DoEvents();
-                if(form._tabs.SelectedTab!=form._temChanTab)return 11;
+                if(form._tabs.SelectedTab!=form._temChanTab || !form._tabs.TabPages.Contains(form._evenPrintHistoryTab))return 11;
                 form._tabs.SelectedTab=form._settingsTab;
                 Application.DoEvents();
                 form.SwitchOperation(false);
                 Application.DoEvents();
-                if(form._tabs.SelectedTab!=form._operationTab)return 12;
+                if(form._tabs.SelectedTab!=form._operationTab || form._tabs.TabPages.Contains(form._evenPrintHistoryTab))return 12;
                 form._tabs.SelectedTab=form._settingsTab;
                 Application.DoEvents();
             }
@@ -416,12 +417,15 @@ public sealed class MainForm : Form
                     _tabs.TabPages.Insert(0,_temChanTab);
                 if(!_tabs.TabPages.Contains(_skuWatchTab))
                     _tabs.TabPages.Add(_skuWatchTab);
+                if(!_tabs.TabPages.Contains(_evenPrintHistoryTab))
+                    _tabs.TabPages.Add(_evenPrintHistoryTab);
                 _tabs.SelectedTab=_temChanTab;
             }
             else
             {
                 _tabs.TabPages.Remove(_temChanTab);
                 _tabs.TabPages.Remove(_skuWatchTab);
+                _tabs.TabPages.Remove(_evenPrintHistoryTab);
                 if(!_tabs.TabPages.Contains(_operationTab))
                     _tabs.TabPages.Insert(0,_operationTab);
                 if(!_tabs.TabPages.Contains(_productionTab))
@@ -609,6 +613,15 @@ public sealed class MainForm : Form
             _skuWatch,OnEvenManualReadyAcknowledged);
         _temChanTab.Controls.Add(_temChanPanel);
         _skuWatchTab.Controls.Add(new SkuWatchPanel(_skuWatch,_store));
+        _evenPrintHistoryTab.Controls.Add(new EvenPrintPanel(new EvenPrintStore(_store.Root),_store));
+        _temChanPanel.PrintRecorded+=()=>{
+            if(_tabs.SelectedTab==_evenPrintHistoryTab)
+                (_evenPrintHistoryTab.Controls[0] as EvenPrintPanel)?.RefreshList();
+        };
+        _temChanPanel.SkuNamesLearned+=()=>{
+            if(_tabs.SelectedTab==_skuWatchTab)
+                (_skuWatchTab.Controls[0] as SkuWatchPanel)?.RefreshList();
+        };
         _settingsTab.Controls.Add(BuildOperationSettings());
         _tabs.TabPages.AddRange([_operationTab,_webTab,_productionTab,_aboutTab,_settingsTab]);
         _tabs.SelectedTab=_webTab; // Visible on the very first frame, before async login begins.
@@ -620,7 +633,8 @@ public sealed class MainForm : Form
                     _tabs.SelectedTab==_operationTab?2:
                     _tabs.SelectedTab==_webTab?3:
                     _tabs.SelectedTab==_settingsTab?4:
-                    _tabs.SelectedTab==_skuWatchTab?6:5));
+                    _tabs.SelectedTab==_skuWatchTab?6:
+                    _tabs.SelectedTab==_evenPrintHistoryTab?7:5));
             UpdateBrowserToggle();
             if(_tabs.SelectedTab==_productionTab)
                 RefreshProduction(_store.FilterHistory(DateTime.Today,DateTime.Today));
@@ -628,6 +642,10 @@ public sealed class MainForm : Form
                 _tote.Focus();
             if(_tabs.SelectedTab==_temChanTab)
                 _temChanPanel?.FocusSo();
+            if(_tabs.SelectedTab==_skuWatchTab)
+                (_skuWatchTab.Controls[0] as SkuWatchPanel)?.RefreshList();
+            if(_tabs.SelectedTab==_evenPrintHistoryTab)
+                (_evenPrintHistoryTab.Controls[0] as EvenPrintPanel)?.RefreshList();
             _tabs.Invalidate();
         };
         Controls.Add(_tabs);

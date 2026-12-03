@@ -83,6 +83,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'SKU_JS_SYNTAX_ERROR' }
           node tests/v1.8.15-sku-watch.cjs
           if ($LASTEXITCODE -ne 0) { throw 'SKU_REGRESSION_FAILED' }
+          node tests/v1.8.16-print-history.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'PRINT_HISTORY_REGRESSION_FAILED' }
       - name: Session clearing and safe recorder regressions
         shell: pwsh
         run: |
