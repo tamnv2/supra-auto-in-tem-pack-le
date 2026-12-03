@@ -614,6 +614,14 @@ public sealed class MainForm : Form
         _temChanTab.Controls.Add(_temChanPanel);
         _skuWatchTab.Controls.Add(new SkuWatchPanel(_skuWatch,_store));
         _evenPrintHistoryTab.Controls.Add(new EvenPrintPanel(new EvenPrintStore(_store.Root),_store));
+        _temChanPanel.PrintRecorded+=()=>{
+            if(_tabs.SelectedTab==_evenPrintHistoryTab)
+                (_evenPrintHistoryTab.Controls[0] as EvenPrintPanel)?.RefreshList();
+        };
+        _temChanPanel.SkuNamesLearned+=()=>{
+            if(_tabs.SelectedTab==_skuWatchTab)
+                (_skuWatchTab.Controls[0] as SkuWatchPanel)?.RefreshList();
+        };
         _settingsTab.Controls.Add(BuildOperationSettings());
         _tabs.TabPages.AddRange([_operationTab,_webTab,_productionTab,_aboutTab,_settingsTab]);
         _tabs.SelectedTab=_webTab; // Visible on the very first frame, before async login begins.

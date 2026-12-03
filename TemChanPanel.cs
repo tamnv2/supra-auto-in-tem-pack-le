@@ -47,6 +47,8 @@ internal sealed class TemChanPanel : UserControl
     private bool _manualPrinterApproval;
     private TableLayoutPanel? _commandContainer;
     private TableLayoutPanel? _shell;
+    public event Action? PrintRecorded;
+    public event Action? SkuNamesLearned;
     public bool PrinterReady=>_printerReady;
     public bool OperatorReady=>_manualPrinterApproval;
     public void PrinterProgress(string message)
@@ -626,6 +628,7 @@ internal sealed class TemChanPanel : UserControl
                     _log.Trace("SKU","WATCH_NAMES_WRITE","ERROR");
                     throw new TemChanStop("Không lưu được tên sản phẩm trong danh sách SKU. Kiểm tra dữ liệu máy rồi thử lại.");
                 }
+                SkuNamesLearned?.Invoke();
                 // Never equate SKU count with cartons until the WMS range agrees.
                 bool countMatchesOneSku=p.skuCount!=1 || (p.total==1 && p.finish==1);
                 bool canPrint=p.rangeValid && p.fullRange && countMatchesOneSku;
@@ -740,6 +743,7 @@ internal sealed class TemChanPanel : UserControl
                     _log.Trace("EVEN","PRINT_RECORD_WRITE","ERROR");
                     throw new TemChanStop("Đã gửi lệnh in nhưng không lưu được lịch sử. Kiểm tra dữ liệu máy.");
                 }
+                PrintRecorded?.Invoke();
                 Step("Đã gửi thao tác In Nhãn; chờ WMS đóng hộp thoại.");
                 await WaitAsync(so,x=>!x.dialogOpen,
                     "WMS xác nhận đóng hộp thoại",25,ct);
