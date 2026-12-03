@@ -95,3 +95,11 @@ Recorder v2: 66 sự kiện / 71,4 giây, bước quét Tote → đóng gói ch�
 ## 07/11/2026 — SKU cần kiểm tra trong In tem chẵn
 
 Xem [V1.8.15_SKU_WATCH_2026-11-07.md](V1.8.15_SKU_WATCH_2026-11-07.md). Owner duyệt cảnh báo ngang, đối chiếu ở THÔNG TIN CHÍNH, đọc 100 dòng/trang, giữ OK · IN TEM được phép bấm. Thử nghiệm WMS thực tế còn phải xác nhận riêng.
+
+
+## 03/12/2026 — v1.8.16 (Owner approved)
+
+- In tem chẵn: đọc số kiện và SKU song song; chỉ hiển thị xác nhận khi đối chiếu toàn bộ SKU thành công, kể cả danh sách theo dõi trống. Thất bại dừng trước in, không tự retry lệnh in. Cảnh báo không khóa nút OK khi dữ liệu hợp lệ.
+- Tên sản phẩm tự học từ kết quả WMS của SKU trùng, không gọi thêm API; chỉ cập nhật nếu thay đổi, xóa tên khi đổi mã, giữ dữ liệu cũ.
+- Tab Lịch sử in tem chẵn: ngày, giờ HH:mm:ss lúc xác nhận, SO, số kiện cuối; ghi sau khi lệnh in được xác nhận gửi, không suy diễn giấy đã in. Lưu local PrintHistory từng ngày, giữ lượt in lặp, chọn ngày, xuất XLSX, mở thư mục. Không thống kê, không upload, không xóa tự động.
+- Windows CI và kiểm thử WMS/máy in thực tế là hai mức bằng chứng riêng.

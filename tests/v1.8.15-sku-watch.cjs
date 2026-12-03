@@ -17,6 +17,11 @@ assert.match(browser,/_skuView\.EnsureCoreWebView2Async\(_sharedEnvironment,opti
 assert.match(panel,/skuScan=_browser\.ScanSkuAsync\(so,watched,ct\)/);
 assert.ok(panel.indexOf('skuScan=_browser.ScanSkuAsync') < panel.indexOf('var p=await WaitAsync(so,x=>x.statusKnown'));
 assert.match(dialog,/UpdateSkuAudit/);
+assert.ok(panel.indexOf('var skuAudit=await skuScan') < panel.indexOf('CARTON_CONFIRMATION_SHOWN'));
+assert.ok(panel.indexOf('prompt.UpdateSkuAudit(skuAudit)') < panel.indexOf('prompt.ShowDialog(this)'));
+assert.doesNotMatch(panel,/UpdateSkuPromptAsync/);
+assert.match(panel,/skuAudit.state!="OK"/);
+assert.match(store,/LearnNames/);
 assert.match(dialog,/SKU: /);
 assert.match(dialog,/SL Đặt: /);
 assert.match(dialog,/Base Unit: /);

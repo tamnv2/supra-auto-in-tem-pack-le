@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 namespace SupraAutoPackLe;
 
-internal sealed record SkuWatchItem(string SKU, DateTime AddedAt, DateTime UpdatedAt);
+internal sealed record SkuWatchItem(string SKU, DateTime AddedAt, DateTime UpdatedAt, string ProductName = "");
 
 /// <summary>Local, per-Windows-user watch list. No upload and no WMS writes.</summary>
 internal sealed class SkuWatchStore
@@ -59,7 +59,8 @@ internal sealed class SkuWatchStore
             if(i<0) throw new InvalidOperationException("Không tìm thấy SKU để sửa.");
             if(rows.Where((_,index)=>index!=i).Any(x=>Normalize(x.SKU)==sku))
                 throw new InvalidOperationException("SKU đã có trong danh sách.");
-            rows[i]=rows[i] with { SKU=sku, UpdatedAt=DateTime.Now };
+            if(Normalize(rows[i].SKU)==sku)return;
+            rows[i]=rows[i] with { SKU=sku, ProductName="", UpdatedAt=DateTime.Now };
             Write(rows);
         }
     }
@@ -72,6 +73,35 @@ internal sealed class SkuWatchStore
             if(rows.RemoveAll(x=>Normalize(x.SKU)==Normalize(value))==0)
                 throw new InvalidOperationException("SKU không còn trong danh sách.");
             Write(rows);
+        }
+    }
+
+    // Only update existing watched codes, once per scan, from non-empty WMS names.
+    public void LearnNames(IEnumerable<SkuWatchMatch> matches)
+    {
+        var names=matches.Where(x=>!string.IsNullOrWhiteSpace(x.productName))
+            .GroupBy(x=>Normalize(x.sku),StringComparer.Ordinal)
+            .Select(g=>new { SKU=g.Key, Names=g.Select(x=>x.productName.Trim())
+                .Distinct(StringComparer.Ordinal).ToArray() })
+            .Where(x=>x.Names.Length==1)
+            .ToDictionary(x=>x.SKU,x=>x.Names[0],StringComparer.Ordinal);
+        if(names.Count==0)return;
+        lock(_gate)
+        {
+            var rows=Items().ToList();
+            var changed=false;
+            var now=DateTime.Now;
+            for(int i=0;i<rows.Count;i++)
+            {
+                var row=rows[i];
+                if(names.TryGetValue(Normalize(row.SKU),out var name) &&
+                    !string.Equals(row.ProductName,name,StringComparison.Ordinal))
+                {
+                    rows[i]=row with { ProductName=name,UpdatedAt=now };
+                    changed=true;
+                }
+            }
+            if(changed)Write(rows);
         }
     }
 
