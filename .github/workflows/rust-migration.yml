@@ -1,0 +1,25 @@
+name: Rust migration core tests
+on:
+  pull_request:
+    branches: [main]
+    paths: ['rust-app/**', '.github/workflows/rust-migration.yml']
+  push:
+    branches: [rust-rewrite-v2]
+    paths: ['rust-app/**', '.github/workflows/rust-migration.yml']
+permissions:
+  contents: read
+jobs:
+  core-tests:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: rust-app
+    steps:
+      - uses: actions/checkout@v4
+      - name: Stable Rust
+        run: rustup default stable
+      - name: Unit tests
+        run: cargo test --all-targets
+      - name: Compile release library
+        run: cargo build --release
