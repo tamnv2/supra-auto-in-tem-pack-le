@@ -1,4 +1,6 @@
-//! Initial migration slice from v1.8.16. No WMS I/O, UI, printing or production writes.
-//! Callers must not treat these pure checks as confirmation of physical printing.
+//! Migration library. No production browser dispatch or executable yet.
 pub mod even;
 pub mod sku;
+pub mod journal;
+pub mod production;
+pub mod scripts;
