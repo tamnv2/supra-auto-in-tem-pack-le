@@ -1,6 +1,5 @@
-# Alpha.3 — development only
-- Alpha.1 Windows CI passed (47335850991). Alpha.2 Windows Rust CI passed (47336473719 and 47336484743); existing application regression build passed (47336484773).
-- Alpha.2 added original DOM script resources, compatible history and correction JSONL, daily print journal, filtering and statistics.
-- Alpha.3 adds local people and SKU preferences, and all three business XLSX exporters with synthetic tests. Pending CI and baseline workbook comparison.
-- Remaining: native UI and WebView2 host/bridge, complete business orchestration and all mode transitions, diagnostics ZIP and verified purge, recorder, column settings, HKCU startup, complete lock/profile handling, executable packaging, end-to-end parity, Windows/WMS field testing.
-- Do not release this library as an app. No production changes.
+# Alpha.4 — development only
+- Alpha.2 core and existing Windows regression passed.
+- Alpha.3 failed Rust compile E0597/E0502 in SKU preference name learning because unrelated borrowed iterators shared a lifetime. Alpha.4 splits lifetimes; pending CI.
+- Added pure ordered loose packing protocol with checkpoints, wait gates, one-shot commands and recovery tests. Browser adapter still missing; must validate SO/DO and quantity readback, cancellation, generation, exact stable polling and final history on all exits in integration.
+- Still missing native UI, WebView2 bridge, complete even/loose orchestration, diagnostics/recorder, column settings, autostart, executable packaging and field parity. No release.

@@ -12,9 +12,9 @@ pub fn valid(code: &str) -> bool {
 }
 
 /// Existing watched codes only. Ignore blank or conflicting product names.
-pub fn learned_names<'a>(
+pub fn learned_names<'a, 'b>(
     watched_codes: impl IntoIterator<Item = &'a str>,
-    matches: impl IntoIterator<Item = (&'a str, &'a str)>,
+    matches: impl IntoIterator<Item = (&'b str, &'b str)>,
 ) -> BTreeMap<String, String> {
     let watched: BTreeSet<_> = watched_codes.into_iter().map(normalize).collect();
     let mut names: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
