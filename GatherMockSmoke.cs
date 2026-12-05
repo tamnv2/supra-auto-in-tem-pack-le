@@ -21,7 +21,18 @@ internal static class GatherMockSmoke
             string reply=action switch
             {
                 "login"=>scenario=="bad-login"?"{\"error\":\"bad\"}":"{\"token\":\"fake-token\"}",
-                "auth"=>scenario=="wrong-site"?"{\"status\":true,\"site\":\"wrong\"}":"{\"status\":true,\"site\":\"a\"}",
+                "auth"=>scenario switch
+                {
+                    "wrong-site"=>"{\"status\":true,\"site\":\"wrong\"}",
+                    "auth-flat"=>"{\"site\":\"a\"}",
+                    "auth-nested"=>"{\"data\":{\"site\":\"a\"}}",
+                    "auth-empty-status"=>"{\"status\":\"\",\"site\":\"a\"}",
+                    "auth-missing-site"=>"{\"status\":true}",
+                    "auth-false"=>"{\"status\":false,\"site\":\"a\"}",
+                    "auth-nested-false"=>"{\"status\":true,\"site\":\"a\",\"data\":{\"status\":false}}",
+                    "auth-error"=>"{\"site\":\"a\",\"error\":\"bad\"}",
+                    _=>"{\"status\":true,\"site\":\"a\"}"
+                },
                 "pending"=>scenario=="other-job"?"{\"status\":true,\"pending\":true,\"match\":false}":
                     scenario=="missing-pending"?"{\"status\":true}":"{\"status\":true,\"pending\":false}",
                 "load"=>"{\"status\":true}",
@@ -42,12 +53,14 @@ internal static class GatherMockSmoke
                 if(e.GetProperty("code").GetString()!="ORDER123"||e.GetProperty("order").ValueKind!=JsonValueKind.Null)
                     throw new Exception("MOCK_SCAN_WRONG_ORDER");
                 return scenario=="wrong-order"?"{\"status\":true,\"order\":\"OTHER\",\"point\":\"P\",\"job\":\"J\",\"pick\":\"L\"}":
+                    scenario=="scan-flat"?"{\"order\":\"ORDER123\",\"point\":\"P\",\"job\":\"J\",\"pick\":\"L\"}":
                     "{\"status\":true,\"data\":{\"order\":\"ORDER123\",\"point\":\"P\",\"job\":\"J\",\"pick\":\"L\"}}";
             }
             if(Scans!=2||e.GetProperty("code").GetString()!="P"||e.GetProperty("order").GetString()!="ORDER123"||
                 e.GetProperty("job").GetString()!="J"||e.GetProperty("pick").GetString()!="L")
                 throw new Exception("MOCK_COMMIT_WRONG_PAYLOAD");
-            return scenario=="commit-fail"?"{\"status\":true,\"data\":{\"status\":false}}":"{\"status\":true}";
+            return scenario=="commit-fail"?"{\"status\":true,\"data\":{\"status\":false}}":
+                scenario=="commit-missing-status"?"{}":"{\"status\":true}";
         }
     }
     public static async Task Run(string root)
@@ -62,17 +75,27 @@ internal static class GatherMockSmoke
             new(){{"login","login"},{"auth","auth"},{"pending","pending"},{"load","load"},{"scan","scan"},{"logout","logout"}},
             new(){{"data","data"},{"status","status"},{"error","error"},{"messages","messages"},{"token","token"},{"site","site"},{"pending","pending"},{"match","match"},{"jobType","type"},{"code","code"},{"order","order"},{"point","point"},{"job","job"},{"pick","pick"}},
             new(){{"user","{user}"},{"password","{password}"},{"client","{secret}"},{"device","{device}"}},"example",[]);
-        foreach(var scenario in new[]{"bad-login","wrong-site","other-job","missing-pending","wrong-order","commit-fail","success"})
+        foreach(var scenario in new[]{"bad-login","wrong-site","other-job","missing-pending","wrong-order","commit-fail","commit-missing-status","success","auth-flat","auth-nested","auth-empty-status","auth-missing-site","auth-false","auth-nested-false","auth-error","scan-flat"})
         {
             using var fake=new Fake(scenario);
             using var http=new HttpClient(fake);
             var client=new GatherClient(mockRoot,http,p);
             client.Confirm("ORDER123");
+            if(scenario is "auth-flat" or "auth-nested" or "auth-empty-status" or "auth-missing-site" or "auth-false" or "auth-nested-false" or "auth-error")
+            {
+                bool authOk=false;
+                try{await client.TestAsync("HY1",CancellationToken.None);authOk=true;}catch(GatherFailure ex)
+                {if(!ex.Message.Contains("Xác thực tài khoản và kho"))throw;}
+                if(authOk!=(scenario is "auth-flat" or "auth-nested" or "auth-empty-status") || fake.Scans!=0)
+                    throw new Exception("GATHER_AUTH_TEST_"+scenario);
+                fake.Calls.Clear();
+            }
             var ok=false;
             try{await client.RunAsync("ORDER123",CancellationToken.None);ok=true;}
             catch(GatherFailure){}
-            if(ok!=(scenario=="success"))throw new Exception("GATHER_MOCK_OUTCOME_"+scenario);
-            var expected=scenario is "success" or "commit-fail"?2:scenario=="wrong-order"?1:0;
+            var shouldSucceed=scenario is "success" or "auth-flat" or "auth-nested" or "auth-empty-status" or "scan-flat";
+            if(ok!=shouldSucceed)throw new Exception("GATHER_MOCK_OUTCOME_"+scenario);
+            var expected=shouldSucceed || scenario is "commit-fail" or "commit-missing-status"?2:scenario=="wrong-order"?1:0;
             if(fake.Scans!=expected)throw new Exception("GATHER_MOCK_SCAN_COUNT_"+scenario);
             if(client.Pending("ORDER123")!=(expected==2))throw new Exception("GATHER_MOCK_PENDING_"+scenario);
             if(scenario!="bad-login" && fake.Calls.LastOrDefault()!="logout")throw new Exception("GATHER_MOCK_LOGOUT_"+scenario);
