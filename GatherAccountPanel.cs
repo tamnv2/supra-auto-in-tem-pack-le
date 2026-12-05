@@ -10,13 +10,13 @@ internal sealed class GatherAccountPanel : UserControl
     private readonly Label _state=new(){AutoSize=true,MaximumSize=new Size(650,0)};
     private readonly Button _save=new(){Text="Lưu tài khoản",Width=145,Height=38};
     private readonly Button _clear=new(){Text="Xóa tài khoản",Width=145,Height=38};
-    public GatherAccountPanel(GatherAccountStore store)
+    public GatherAccountPanel(GatherAccountStore store,string heading="Tài khoản tập kết")
     {
         _store=store;
         Dock=DockStyle.Fill;
         var layout=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,
             WrapContents=false,AutoScroll=true,Padding=new Padding(24)};
-        layout.Controls.Add(new Label{Text="Tài khoản tập kết",AutoSize=true,
+        layout.Controls.Add(new Label{Text=heading,AutoSize=true,
             Font=new Font("Segoe UI",16,FontStyle.Bold),Margin=new Padding(3,3,3,18)});
         layout.Controls.Add(new Label{Text="Tên đăng nhập",AutoSize=true});
         layout.Controls.Add(_username);

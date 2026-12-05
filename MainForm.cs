@@ -626,7 +626,13 @@ public sealed class MainForm : Form
         _settingsTab.Controls.Add(BuildOperationSettings());
         _tabs.TabPages.AddRange([_operationTab,_webTab,_productionTab,_aboutTab,_settingsTab]);
         _tabs.SelectedTab=_webTab; // Visible on the very first frame, before async login begins.
-        _gatherAccountTab.Controls.Add(new GatherAccountPanel(new GatherAccountStore(_store.Root)));
+        var gatherLayout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Padding=new Padding(8)};
+        gatherLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
+        gatherLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
+        gatherLayout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+        gatherLayout.Controls.Add(new GatherAccountPanel(new GatherAccountStore(_store.Root,"HY1"),"Kho HY1"),0,0);
+        gatherLayout.Controls.Add(new GatherAccountPanel(new GatherAccountStore(_store.Root,"HY2"),"Kho HY2"),1,0);
+        _gatherAccountTab.Controls.Add(gatherLayout);
         _tabs.TabPages.Add(_gatherAccountTab);
         _tabs.SelectedIndexChanged+=(_,_)=>{
             if(_switchingOperation)return;

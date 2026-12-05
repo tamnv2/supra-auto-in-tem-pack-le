@@ -22,6 +22,19 @@ internal static class StartupSmoke
                 throw new Exception("GATHER_PLAINTEXT");
             gather.Clear();
             if(gather.Load() is not null)throw new Exception("GATHER_CLEAR_FAILED");
+            var hy1=new GatherAccountStore(tmp,"HY1");
+            var hy2=new GatherAccountStore(tmp,"HY2");
+            var firstAccount=new GatherAccount("test-first","first-test-password");
+            var secondAccount=new GatherAccount("test-second","second-test-password");
+            hy1.Save(firstAccount);
+            hy2.Save(secondAccount);
+            if(new GatherAccountStore(tmp,"HY1").Load()!=firstAccount ||
+               new GatherAccountStore(tmp,"HY2").Load()!=secondAccount)
+                throw new Exception("GATHER_SLOT_ISOLATION_FAILED");
+            hy1.Clear();
+            if(hy1.Load()!=null || hy2.Load()!=secondAccount)
+                throw new Exception("GATHER_SLOT_CLEAR_FAILED");
+            hy2.Clear();
             store.SavePeople(["Người thử A","Người thử B","Người thử A"]);
             if(store.LoadPeople().Count!=2)throw new Exception("PEOPLE_DEDUP_FAILED");
             store.AppendHistory(new HistoryRow("15/10/2026","08:00:00","08:00:09",9,

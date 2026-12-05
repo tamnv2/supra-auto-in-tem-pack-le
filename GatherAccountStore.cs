@@ -10,7 +10,16 @@ internal sealed record GatherAccount(string Username,string Password);
 internal sealed class GatherAccountStore
 {
     private readonly string _path;
-    public GatherAccountStore(string root)=>_path=Path.Combine(root,"gather-account.dpapi");
+    public GatherAccountStore(string root,string? slot=null)
+    {
+        _path=Path.Combine(root,slot switch
+        {
+            null=>"gather-account.dpapi",
+            "HY1"=>"gather-account-hy1.dpapi",
+            "HY2"=>"gather-account-hy2.dpapi",
+            _=>throw new ArgumentOutOfRangeException(nameof(slot))
+        });
+    }
 
     public GatherAccount? Load()
     {
@@ -19,7 +28,7 @@ internal sealed class GatherAccountStore
         try
         {
             var account=JsonSerializer.Deserialize<GatherAccount>(plaintext);
-            if(account is null || string.IsNullOrWhiteSpace(account.Username) || string.IsNullOrEmpty(account.Password))
+            if(account is null || string.IsNullOrWhiteSpace(account.Username) || string.IsNullOrEmpty(account.Password) || account.Password=="********")
                 throw new InvalidDataException("GATHER_ACCOUNT_INVALID");
             return account;
         }
@@ -29,7 +38,7 @@ internal sealed class GatherAccountStore
     public void Save(GatherAccount account)
     {
         ArgumentNullException.ThrowIfNull(account);
-        if(string.IsNullOrWhiteSpace(account.Username)||string.IsNullOrEmpty(account.Password))
+        if(string.IsNullOrWhiteSpace(account.Username)||string.IsNullOrEmpty(account.Password) || account.Password=="********")
             throw new ArgumentException("GATHER_ACCOUNT_REQUIRED");
         var plaintext=JsonSerializer.SerializeToUtf8Bytes(account);
         byte[] encrypted;
