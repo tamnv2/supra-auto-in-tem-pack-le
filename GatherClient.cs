@@ -91,6 +91,8 @@ internal sealed class GatherClient
         (v.ValueKind==JsonValueKind.String && string.IsNullOrWhiteSpace(v.GetString())) ||
         (v.ValueKind==JsonValueKind.Array && v.GetArrayLength()==0);
     internal static void RequireSuccess(GatherProfile p,JsonElement e)
+        =>CheckResponse(p,e,true);
+    private static void CheckResponse(GatherProfile p,JsonElement e,bool requireStatus)
     {
         bool ok=false;
         foreach(var part in Parts(p,e))
@@ -106,11 +108,12 @@ internal sealed class GatherClient
                 }
             }
             var s=Find(part,p.Fields["status"]);
-            if(!s.HasValue)continue;
-            if(s.Value.ToString().ToUpperInvariant() is "TRUE" or "SUCCESS" or "SUCCEEDED" or "OK")ok=true;
+            if(!s.HasValue || s.Value.ValueKind==JsonValueKind.Null ||
+                (s.Value.ValueKind==JsonValueKind.String && string.IsNullOrWhiteSpace(s.Value.GetString())))continue;
+            if(s.Value.ToString().Trim().ToUpperInvariant() is "TRUE" or "SUCCESS" or "SUCCEEDED" or "OK")ok=true;
             else throw new GatherFailure("WMS chưa xác nhận thành công.");
         }
-        if(!ok)throw new GatherFailure("WMS thiếu xác nhận thành công.");
+        if(requireStatus&&!ok)throw new GatherFailure("WMS thiếu xác nhận thành công.");
     }
     private async Task<JsonElement> Send(GatherProfile p,string root,string action,string? token,
         HttpContent? body,CancellationToken ct,bool login=false,bool logout=false)
@@ -119,7 +122,7 @@ internal sealed class GatherClient
         if(uri.Scheme!="https" || uri.Host!=new Uri(root).Host)throw new GatherFailure("Địa chỉ kết nối không hợp lệ.");
         using var req=new HttpRequestMessage(HttpMethod.Post,uri){Content=body};
         req.Headers.Accept.ParseAdd("application/json");
-        req.Headers.UserAgent.ParseAdd("WmsPackingAssistant/1.8.17");
+        req.Headers.UserAgent.ParseAdd("WmsPackingAssistant/1.8.18");
         if(token!=null)req.Headers.Authorization=new AuthenticationHeaderValue("Bearer",token);
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(60));
@@ -145,25 +148,34 @@ internal sealed class GatherClient
         await Gate.WaitAsync(ct);
         string? token=null;
         FileStream? localLock=null;
+        string phase="Chuẩn bị đăng nhập";
         try
         {
             try{localLock=new FileStream(Path.Combine(_root,"gather-operation.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}
             catch(IOException){throw new GatherFailure("Một cửa sổ khác đang thực hiện tập kết.");}
             var form=p.Form.ToDictionary(x=>x.Key,x=>x.Value switch
             {"{user}"=>account.Username,"{password}"=>account.Password,"{device}"=>config.Username,"{secret}"=>config.Password,_=>x.Value});
+            phase="Đăng nhập lấy phiên";
             var login=await Send(p,p.Auth,"login",null,new FormUrlEncodedContent(form),ct,true);
-            foreach(var part in Parts(p,login))foreach(var k in new[]{"error","messages"})
-                if(Find(part,p.Fields[k]) is JsonElement value && !Empty(value))throw new GatherFailure("Không thể đăng nhập tài khoản tập kết "+slot+".");
-            if(Field(p,login,"status")!=null)RequireSuccess(p,login);
+            CheckResponse(p,login,false);
             token=Field(p,login,"token");
             if(string.IsNullOrWhiteSpace(token))throw new GatherFailure("Không thể đăng nhập tài khoản tập kết "+slot+".");
+            phase="Xác thực tài khoản và kho";
             var authenticated=await Send(p,p.Auth,"auth",token,Blank(),ct);
-            RequireSuccess(p,authenticated);
+            // Authentication can return an identity object without a status wrapper.
+            // The positively verified site is mandatory; explicit failure is never ignored.
+            CheckResponse(p,authenticated,false);
             var site=Field(p,authenticated,"site");
             if(site==null || !route.Aliases.Contains(site,StringComparer.OrdinalIgnoreCase))
                 throw new GatherFailure("Tài khoản tập kết sai kho hoặc chưa xác minh được kho.");
+            phase="Tập kết";
             await action(p,route,token);
         }
+        catch(GatherFailure ex){throw new GatherFailure(phase+" "+slot+": "+ex.Message);}
+        catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
+        catch(OperationCanceledException){throw new GatherFailure(phase+" "+slot+": Hết thời gian chờ WMS.");}
+        catch(HttpRequestException){throw new GatherFailure(phase+" "+slot+": Không kết nối được WMS.");}
+        catch(JsonException){throw new GatherFailure(phase+" "+slot+": Phản hồi WMS không đúng định dạng.");}
         finally
         {
             if(!string.IsNullOrWhiteSpace(token))
@@ -183,26 +195,29 @@ internal sealed class GatherClient
             ??throw new GatherFailure("Không xác định được kho của SO.");
         await WithSession(route.Slot,async(p,r,token)=>{
             var keys=p.Fields;
+            string step="Kiểm tra Job";
+            try{
             if(Pending(so))throw new GatherFailure("SO đang chờ xác minh kết quả tập kết.");
             var job=new Dictionary<string,object?>{{keys["jobType"],p.JobValue}};
             var pending=await Send(p,r.Root,"pending",token,Json(job),ct);
             var flag=Field(p,pending,"pending");
             if(!bool.TryParse(flag,out bool hasJob))throw new GatherFailure("Không xác minh được Job tập kết.");
-            if(Field(p,pending,"status")!=null)RequireSuccess(p,pending);
-            else foreach(var part in Parts(p,pending))foreach(var k in new[]{"error","messages"})
-                if(Find(part,keys[k]) is JsonElement value && !Empty(value))throw new GatherFailure("WMS từ chối Job tập kết.");
+            CheckResponse(p,pending,false);
             if(hasJob && !string.Equals(Field(p,pending,"match"),"true",StringComparison.OrdinalIgnoreCase))
                 throw new GatherFailure("Tài khoản đang thực hiện Job khác.");
-            if(!hasJob)RequireSuccess(p,await Send(p,r.Root,"load",token,Json(job),ct));
+            if(!hasJob){step="Mở Job";RequireSuccess(p,await Send(p,r.Root,"load",token,Json(job),ct));}
+            step="Đọc SO và điểm tập kết";
             Dictionary<string,object?> Scan(string code,string? order,string? j,string? pick)=>new()
                 {{keys["code"],code},{keys["order"],order},{keys["job"],j},{keys["pick"],pick}};
             var scan=await Send(p,r.Root,"scan",token,Json(Scan(so,null,null,null)),ct);
-            RequireSuccess(p,scan);
+            // Read-only order resolution requires matching order and complete job/point fields.
+            CheckResponse(p,scan,false);
             var order=Field(p,scan,"order");var point=Field(p,scan,"point");var jobId=Field(p,scan,"job");var pickId=Field(p,scan,"pick");
             if(!string.Equals(order,so,StringComparison.OrdinalIgnoreCase)||string.IsNullOrWhiteSpace(point)||
                 string.IsNullOrWhiteSpace(jobId)||string.IsNullOrWhiteSpace(pickId))
                 throw new GatherFailure("Thông tin SO, Job hoặc điểm tập kết không hợp lệ.");
             ct.ThrowIfCancellationRequested();
+            step="Xác nhận điểm tập kết";
             using(var marker=new FileStream(Marker(so),FileMode.CreateNew,FileAccess.Write,FileShare.None)){marker.WriteByte(1);marker.Flush(true);}
             try
             {
@@ -211,6 +226,12 @@ internal sealed class GatherClient
             }
             catch(GatherFailure ex){throw new GatherFailure("Chưa xác minh kết quả tập kết. "+ex.Message+" Kiểm tra WMS; không tự gửi lại.");}
             catch{throw new GatherFailure("Chưa xác minh kết quả tập kết. Kiểm tra WMS; không tự gửi lại.");}
+            }
+            catch(GatherFailure ex){throw new GatherFailure(step+": "+ex.Message);}
+            catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
+            catch(OperationCanceledException){throw new GatherFailure(step+": Hết thời gian chờ WMS.");}
+            catch(HttpRequestException){throw new GatherFailure(step+": Lỗi kết nối WMS.");}
+            catch(JsonException){throw new GatherFailure(step+": Phản hồi WMS không đúng định dạng.");}
         },ct);
     }
 }
