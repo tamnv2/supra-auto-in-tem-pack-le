@@ -242,6 +242,7 @@ internal sealed class GatherClient
         FileStream? localLock=null;
         string phase="Chuẩn bị đăng nhập";
         bool newLogin=false;
+        GatherSession? verifying=null;
         try
         {
             localLock=LockOperation();
@@ -267,6 +268,10 @@ internal sealed class GatherClient
                 CheckResponse(p,login,false);
                 token=Field(p,login,"token");
                 if(string.IsNullOrWhiteSpace(token))throw new GatherFailure("Không thể đăng nhập tài khoản tập kết "+slot+".");
+                // Retain the obtained token only in a paused state until identity
+                // and warehouse access are checked. No automatic logout on failure.
+                verifying=new(token,binding,true);
+                Sessions.Save(verifying);
                 phase="Xác thực tài khoản và kho";
                 var authenticated=await Send(p,p.Auth,"auth",token,Blank(),ct);
                 CheckResponse(p,authenticated,false);
@@ -278,10 +283,13 @@ internal sealed class GatherClient
                     pending=await ReadPending(p,route,token,ct);
                 }
                 Sessions.Save(new(token,binding,false));
+                verifying=null;
                 newLogin=false;
             }
             else if(verifyExisting)
             {
+                verifying=state with{Paused=true};
+                Sessions.Save(verifying);
                 phase="Xác thực tài khoản và kho";
                 var authenticated=await Send(p,p.Auth,"auth",token,Blank(),ct);
                 CheckResponse(p,authenticated,false);
@@ -290,6 +298,8 @@ internal sealed class GatherClient
                     phase="Kiểm tra quyền truy cập kho";
                     pending=await ReadPending(p,route,token,ct);
                 }
+                Sessions.Save(state with{Paused=false});
+                verifying=null;
             }
             phase="Tập kết";
             await action(p,route,token,pending);
@@ -301,23 +311,23 @@ internal sealed class GatherClient
         }
         catch(GatherFailure ex)
         {
-            if(newLogin)Sessions.Save(new(null,null,true));
+            if(newLogin&&verifying==null)Sessions.Save(new(null,null,true));
             throw new GatherFailure(phase+" "+slot+": "+ex.Message);
         }
         catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
         catch(OperationCanceledException)
         {
-            if(newLogin)Sessions.Save(new(null,null,true));
+            if(newLogin&&verifying==null)Sessions.Save(new(null,null,true));
             throw new GatherFailure(phase+" "+slot+": Hết thời gian chờ WMS.");
         }
         catch(HttpRequestException)
         {
-            if(newLogin)Sessions.Save(new(null,null,true));
+            if(newLogin&&verifying==null)Sessions.Save(new(null,null,true));
             throw new GatherFailure(phase+" "+slot+": Không kết nối được WMS.");
         }
         catch(JsonException)
         {
-            if(newLogin)Sessions.Save(new(null,null,true));
+            if(newLogin&&verifying==null)Sessions.Save(new(null,null,true));
             throw new GatherFailure(phase+" "+slot+": Phản hồi WMS không đúng định dạng.");
         }
         finally

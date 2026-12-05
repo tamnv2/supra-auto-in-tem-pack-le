@@ -16,7 +16,7 @@ internal sealed class GatherSessionStore(string root)
             try
             {
                 var state=JsonSerializer.Deserialize<GatherSession>(bytes)??throw new InvalidDataException();
-                if(state.Token!=null && (string.IsNullOrWhiteSpace(state.Token)||string.IsNullOrWhiteSpace(state.Binding)||state.Paused))
+                if(state.Token!=null && (string.IsNullOrWhiteSpace(state.Token)||string.IsNullOrWhiteSpace(state.Binding)))
                     throw new InvalidDataException();
                 return state;
             }

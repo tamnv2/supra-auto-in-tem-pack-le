@@ -16,6 +16,7 @@ internal static class GatherMockSmoke
         public bool Revoked;
         public bool RejectLogout;
         public bool RevokeCommit;
+        public bool DenyAuth;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req,CancellationToken ct)
         {
             var action=req.RequestUri!.AbsolutePath.Trim('/');
@@ -23,6 +24,7 @@ internal static class GatherMockSmoke
             var text=req.Content==null?"":await req.Content.ReadAsStringAsync(ct);
             if(action=="logout" && RejectLogout)return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
             if(action!="login" && Revoked)return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+            if(action=="auth" && DenyAuth)return new HttpResponseMessage(HttpStatusCode.Forbidden);
             if(action=="scan" && RevokeCommit && Scans%2==1){Scans++;return new HttpResponseMessage(HttpStatusCode.Unauthorized);}
             string reply=action switch
             {
@@ -157,6 +159,19 @@ internal static class GatherMockSmoke
         var reopened=new GatherClient(mockRoot,lifecycleHttp,p);
         if(!await reopened.StartAsync(CancellationToken.None)||lifecycleFake.Calls.Count(x=>x=="login")!=1||
            lifecycleFake.Calls.Count(x=>x=="auth")!=2)throw new Exception("GATHER_RESTART_SESSION");
+        lifecycleFake.DenyAuth=true;
+        try{await reopened.StartAsync(CancellationToken.None);throw new Exception("GATHER_RESTART_DENIAL_IGNORED");}
+        catch(GatherFailure){}
+        var deniedState=new GatherSessionStore(mockRoot).Load();
+        if(!deniedState.Paused||deniedState.Token==null)throw new Exception("GATHER_DENIED_STATE");
+        int deniedCalls=lifecycleFake.Calls.Count;
+        try{await reopened.RunAsync("ORDER123",CancellationToken.None);throw new Exception("GATHER_DENIED_SCAN");}
+        catch(GatherFailure){}
+        if(lifecycleFake.Calls.Count!=deniedCalls)throw new Exception("GATHER_DENIED_NETWORK");
+        lifecycleFake.DenyAuth=false;
+        await reopened.TestAsync("HY1",CancellationToken.None);
+        if(new GatherSessionStore(mockRoot).Load().Paused||lifecycleFake.Calls.Count(x=>x=="login")!=1)
+            throw new Exception("GATHER_RESUME_VALID_TOKEN");
         try{reopened.ChangeSettings(()=>throw new Exception("GATHER_SETTINGS_WHILE_ACTIVE"));throw new Exception("GATHER_SETTINGS_UNLOCKED");}
         catch(GatherFailure){}
         lifecycleFake.RejectLogout=true;
