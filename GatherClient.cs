@@ -17,6 +17,7 @@ internal sealed class GatherClient
     private static readonly HttpClient Http=new(new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false})
         {Timeout=TimeSpan.FromSeconds(60)};
     private static readonly SemaphoreSlim Gate=new(1,1);
+    private const string DefaultSlot="HY1";
     private readonly string _root;
     private readonly HttpClient _http;
     private readonly GatherProfile? _testProfile;
@@ -122,7 +123,7 @@ internal sealed class GatherClient
         if(uri.Scheme!="https" || uri.Host!=new Uri(root).Host)throw new GatherFailure("Địa chỉ kết nối không hợp lệ.");
         using var req=new HttpRequestMessage(HttpMethod.Post,uri){Content=body};
         req.Headers.Accept.ParseAdd("application/json");
-        req.Headers.UserAgent.ParseAdd("WmsPackingAssistant/1.8.18");
+        req.Headers.UserAgent.ParseAdd("WmsPackingAssistant/1.8.19");
         if(token!=null)req.Headers.Authorization=new AuthenticationHeaderValue("Bearer",token);
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(60));
@@ -138,11 +139,44 @@ internal sealed class GatherClient
     }
     private static HttpContent Json(Dictionary<string,object?> body)=>new StringContent(JsonSerializer.Serialize(body),Encoding.UTF8,"application/json");
     private static HttpContent Blank()=>new StringContent("",Encoding.UTF8,"application/json");
-    private async Task WithSession(string slot,Func<GatherProfile,GatherRoute,string,Task> action,CancellationToken ct)
+    private static GatherRoute FixedRoute(GatherProfile p)
+        =>p.Routes.SingleOrDefault(x=>x.Slot==DefaultSlot)
+            ??throw new GatherFailure("Chưa có cấu hình kho HY1.");
+    private static bool CheckSite(GatherProfile p,GatherRoute route,JsonElement response)
     {
+        bool found=false;
+        foreach(var part in Parts(p,response))
+        {
+            var value=Find(part,p.Fields["site"]);
+            if(!value.HasValue || value.Value.ValueKind==JsonValueKind.Null)continue;
+            if(value.Value.ValueKind!=JsonValueKind.String)
+                throw new GatherFailure("WMS trả thông tin kho không hợp lệ.");
+            var site=value.Value.GetString()?.Trim();
+            if(string.IsNullOrWhiteSpace(site))continue;
+            if(!route.Aliases.Contains(site,StringComparer.OrdinalIgnoreCase))
+                throw new GatherFailure("WMS xác nhận tài khoản thuộc kho khác HY1.");
+            found=true;
+        }
+        return found;
+    }
+    private async Task<bool> ReadPending(GatherProfile p,GatherRoute r,string token,CancellationToken ct)
+    {
+        var job=new Dictionary<string,object?>{{p.Fields["jobType"],p.JobValue}};
+        var pending=await Send(p,r.Root,"pending",token,Json(job),ct);
+        CheckResponse(p,pending,false);
+        CheckSite(p,r,pending);
+        if(!bool.TryParse(Field(p,pending,"pending"),out bool hasJob))
+            throw new GatherFailure("WMS chưa xác nhận được Job tại HY1.");
+        if(hasJob && !string.Equals(Field(p,pending,"match"),"true",StringComparison.OrdinalIgnoreCase))
+            throw new GatherFailure("Tài khoản đang thực hiện Job khác.");
+        return hasJob;
+    }
+    private async Task WithSession(string slot,Func<GatherProfile,GatherRoute,string,bool?,Task> action,CancellationToken ct)
+    {
+        if(slot!=DefaultSlot)throw new GatherFailure("Phần mềm chỉ hỗ trợ tập kết HY1.");
         if(!IsActivated(_root))throw new GatherFailure("Chưa kích hoạt chức năng tập kết tại tab Tài khoản tập kết.");
         var p=Profile();
-        var route=p.Routes.SingleOrDefault(x=>x.Slot==slot)??throw new GatherFailure("Kho tập kết không hợp lệ.");
+        var route=FixedRoute(p);
         var account=new GatherAccountStore(_root,slot).Load()??throw new GatherFailure("Chưa lưu tài khoản tập kết "+slot+".");
         var config=new GatherAccountStore(_root,"CLIENT").Load()??throw new GatherFailure("Chưa có cấu hình xác thực WMS được cấp phép.");
         await Gate.WaitAsync(ct);
@@ -162,14 +196,20 @@ internal sealed class GatherClient
             if(string.IsNullOrWhiteSpace(token))throw new GatherFailure("Không thể đăng nhập tài khoản tập kết "+slot+".");
             phase="Xác thực tài khoản và kho";
             var authenticated=await Send(p,p.Auth,"auth",token,Blank(),ct);
-            // Authentication can return an identity object without a status wrapper.
-            // The positively verified site is mandatory; explicit failure is never ignored.
             CheckResponse(p,authenticated,false);
-            var site=Field(p,authenticated,"site");
-            if(site==null || !route.Aliases.Contains(site,StringComparer.OrdinalIgnoreCase))
-                throw new GatherFailure("Tài khoản tập kết sai kho hoặc chưa xác minh được kho.");
+            bool siteKnown=CheckSite(p,route,authenticated);
+            siteKnown=CheckSite(p,route,login)||siteKnown;
+            bool? pending=null;
+            // The deployment is restricted to one configured site. When identity
+            // omits the site, require a successful site-scoped, non-mutating
+            // job check before allowing any job creation or order operation.
+            if(!siteKnown)
+            {
+                phase="Kiểm tra quyền truy cập kho";
+                pending=await ReadPending(p,route,token,ct);
+            }
             phase="Tập kết";
-            await action(p,route,token);
+            await action(p,route,token,pending);
         }
         catch(GatherFailure ex){throw new GatherFailure(phase+" "+slot+": "+ex.Message);}
         catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
@@ -187,24 +227,20 @@ internal sealed class GatherClient
             Gate.Release();
         }
     }
-    public Task TestAsync(string slot,CancellationToken ct)=>WithSession(slot,(_,_,_)=>Task.CompletedTask,ct);
+    public Task TestAsync(string slot,CancellationToken ct)=>WithSession(slot,(_,_,_,_)=>Task.CompletedTask,ct);
     public async Task RunAsync(string so,CancellationToken ct)
     {
         if(Pending(so))throw new GatherFailure("SO có kết quả tập kết chưa xác minh. Kiểm tra WMS trước khi xử lý lại.");
-        var route=Profile().Routes.SingleOrDefault(x=>so.StartsWith(x.Prefix,StringComparison.Ordinal)&&so.Length>x.Prefix.Length)
-            ??throw new GatherFailure("Không xác định được kho của SO.");
-        await WithSession(route.Slot,async(p,r,token)=>{
+        var route=FixedRoute(Profile());
+        if(!so.StartsWith(route.Prefix,StringComparison.Ordinal)||so.Length<=route.Prefix.Length)
+            throw new GatherFailure("SO không thuộc phạm vi tập kết HY1.");
+        await WithSession(DefaultSlot,async(p,r,token,preflight)=>{
             var keys=p.Fields;
             string step="Kiểm tra Job";
             try{
             if(Pending(so))throw new GatherFailure("SO đang chờ xác minh kết quả tập kết.");
             var job=new Dictionary<string,object?>{{keys["jobType"],p.JobValue}};
-            var pending=await Send(p,r.Root,"pending",token,Json(job),ct);
-            var flag=Field(p,pending,"pending");
-            if(!bool.TryParse(flag,out bool hasJob))throw new GatherFailure("Không xác minh được Job tập kết.");
-            CheckResponse(p,pending,false);
-            if(hasJob && !string.Equals(Field(p,pending,"match"),"true",StringComparison.OrdinalIgnoreCase))
-                throw new GatherFailure("Tài khoản đang thực hiện Job khác.");
+            bool hasJob=preflight??await ReadPending(p,r,token,ct);
             if(!hasJob){step="Mở Job";RequireSuccess(p,await Send(p,r.Root,"load",token,Json(job),ct));}
             step="Đọc SO và điểm tập kết";
             Dictionary<string,object?> Scan(string code,string? order,string? j,string? pick)=>new()

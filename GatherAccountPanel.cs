@@ -46,7 +46,7 @@ internal sealed class GatherAccountPanel : UserControl
             var test=new Button{Text="Kiểm tra đăng nhập",Width=145,Height=38};
             test.Click+=async(_,_)=>{
                 test.Enabled=false;
-                try{using var ct=new CancellationTokenSource(TimeSpan.FromSeconds(90));await new GatherClient(root).TestAsync(slot,ct.Token);MessageBox.Show(this,"Đăng nhập và xác minh kho thành công.");}
+                try{using var ct=new CancellationTokenSource(TimeSpan.FromSeconds(90));await new GatherClient(root).TestAsync(slot,ct.Token);MessageBox.Show(this,"Đăng nhập và kiểm tra truy cập HY1 thành công.");}
                 catch(GatherFailure ex){MessageBox.Show(this,ex.Message);}
                 catch{MessageBox.Show(this,"Không thể kiểm tra đăng nhập tập kết.");}
                 finally{if(!IsDisposed)test.Enabled=true;}
