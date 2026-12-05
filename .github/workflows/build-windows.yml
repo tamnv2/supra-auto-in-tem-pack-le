@@ -175,4 +175,4 @@ jobs:
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release $tag already exists; no overwrite"; exit 0
           fi
-          gh release create "$tag" output/WmsPackingAssistant-win-x64.zip output/WmsPackingAssistant-win-x64.zip.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "WMS Packing & Productivity Assistant $tag" --generate-notes
+          gh release create "$tag" output/WmsPackingAssistant-win-x64.zip output/WmsPackingAssistant-win-x64.zip.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Hỗ trợ in tem chẵn & lẻ $tag" --generate-notes

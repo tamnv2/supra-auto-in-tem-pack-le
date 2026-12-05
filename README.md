@@ -1,4 +1,4 @@
-# WMS Packing & Productivity Assistant
+# Hỗ trợ in tem chẵn & lẻ
 
 ## Tài liệu bàn giao cho chat tiếp theo
 

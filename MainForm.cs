@@ -117,7 +117,7 @@ public sealed class MainForm : Form
         catch { /* Windows will display the EXE resource icon when available. */ }
         ShowIcon=true;
         ShowInTaskbar=true;
-        Text="WMS Packing & Productivity Assistant | "+Application.ProductVersion;
+        Text="Hỗ trợ in tem chẵn & lẻ | "+Application.ProductVersion;
         _store.Trace("APP","START","DONE");
         Font=new Font("Segoe UI",10);
         MinimumSize=new Size(1040,675);Width=1380;Height=850;
@@ -445,7 +445,7 @@ public sealed class MainForm : Form
         if(temChan)
             _temChanPanel?.PrinterProgress(
                 "Kiểm tra WMS thủ công rồi bấm SUPRA SẴN SÀNG.");
-        Text="WMS Packing & Productivity Assistant | "+
+        Text="Hỗ trợ in tem chẵn & lẻ | "+
             (temChan?"IN TEM CHẴN":"IN TEM LẺ AUTO")+" | "+Application.ProductVersion;
         UpdateControls();
         UpdateBrowserToggle();
