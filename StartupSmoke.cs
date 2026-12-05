@@ -35,6 +35,19 @@ internal static class StartupSmoke
             if(hy1.Load()!=null || hy2.Load()!=secondAccount)
                 throw new Exception("GATHER_SLOT_CLEAR_FAILED");
             hy2.Clear();
+            var schema=new GatherProfile("https://example.invalid/",[],new(),new()
+                {{"data","data"},{"status","status"},{"error","error"},{"messages","messages"}},new(),"",[]);
+            using(var valid=System.Text.Json.JsonDocument.Parse("{\"status\":true,\"data\":null}"))
+                GatherClient.RequireSuccess(schema,valid.RootElement);
+            foreach(var bad in new[]{"{}","{\"status\":false}","{\"status\":true,\"data\":{\"status\":false}}","{\"status\":true,\"error\":\"test\"}"})
+            {
+                using var doc=System.Text.Json.JsonDocument.Parse(bad);
+                bool rejected=false;
+                try{GatherClient.RequireSuccess(schema,doc.RootElement);}catch(GatherFailure){rejected=true;}
+                if(!rejected)throw new Exception("GATHER_FALSE_SUCCESS");
+            }
+            if(GatherClient.IsActivated(tmp))throw new Exception("GATHER_ACTIVATION_INITIAL");
+            if(GatherClient.Activate(tmp,"wrong-password"))throw new Exception("GATHER_ACTIVATION_INVALID");
             store.SavePeople(["Người thử A","Người thử B","Người thử A"]);
             if(store.LoadPeople().Count!=2)throw new Exception("PEOPLE_DEDUP_FAILED");
             store.AppendHistory(new HistoryRow("15/10/2026","08:00:00","08:00:09",9,

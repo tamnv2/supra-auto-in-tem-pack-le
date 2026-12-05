@@ -546,6 +546,8 @@ internal sealed class TemChanPanel : UserControl
         bool correctionMayHaveSubmitted=false;
         int? expectedAfterCorrection=null;
         PendingCorrection? pendingCorrection=null;
+        var gather=new GatherClient(_log.Root);
+        bool reloadedAfterGather=false;
         try
         {
             // One SO can return here after manual correction. Always re-read WMS.
@@ -557,15 +559,17 @@ internal sealed class TemChanPanel : UserControl
                 _browser.FocusPrintTab();
                 _state.Text="ĐANG KIỂM TRA SO · Chưa in tem";
                 Step("Mở chi tiết SO để đọc trạng thái và Tổng số lượng / Tổng SKU.");
-                if(!_browser.NavigateTemChan(so))
+                if(!reloadedAfterGather && !_browser.NavigateTemChan(so))
                     throw new TemChanStop("Không mở được trang chi tiết SO.");
                 // Open the second SO detail view now, not after carton validation:
                 // both WMS pages load concurrently in the shared browser profile.
+                reloadedAfterGather=false;
+                using var skuCancel=CancellationTokenSource.CreateLinkedTokenSource(ct);
                 Task<SkuAuditResult> skuScan;
                 try
                 {
                     var watched=_skuWatch.Items().Select(x=>x.SKU).ToArray();
-                    skuScan=_browser.ScanSkuAsync(so,watched,ct);
+                    skuScan=_browser.ScanSkuAsync(so,watched,skuCancel.Token);
                 }
                 catch(Exception)
                 {
@@ -575,6 +579,33 @@ internal sealed class TemChanPanel : UserControl
                 activeSkuScan=skuScan;
                 var p=await WaitAsync(so,x=>x.statusKnown && x.tabReady && x.skuKnown,
                     "Mở trang chi tiết / đọc trạng thái",30,ct);
+                if(p.statusValid && gather.Pending(so))gather.Confirm(so);
+                if(!p.statusValid && gather.Pending(so))
+                    throw new TemChanStop("SO có kết quả tập kết chưa xác minh. Kiểm tra trực tiếp WMS trước khi xử lý lại.");
+                if(!p.statusValid && p.gatherEligible)
+                {
+                    skuCancel.Cancel();
+                    try{await skuScan;}catch{}
+                    activeSkuScan=null;
+                    _state.Text="ĐANG TẬP KẾT · Chưa in tem";
+                    Step("Đang xử lý tập kết SO.");
+                    try{await gather.RunAsync(so,ct);}
+                    catch(GatherFailure ex){throw new TemChanStop(ex.Message);}
+                    catch(OperationCanceledException){throw;}
+                    catch{throw new TemChanStop("Không thể thực hiện tập kết. Kiểm tra tài khoản và kết nối WMS.");}
+                    try{
+                        if(!await _browser.ReloadTemChanAsync(so,ct))
+                            throw new TemChanStop("Đã gửi tập kết nhưng chưa tải lại được SO. Kiểm tra WMS.");
+                        var verified=await WaitAsync(so,x=>x.statusValid && x.tabReady && x.skuKnown,
+                            "Mở trang chi tiết / đọc trạng thái",30,ct);
+                        if(!verified.statusValid)throw new TemChanStop("Chưa xác minh kết quả tập kết.");
+                        gather.Confirm(so);
+                    }
+                    catch(OperationCanceledException){throw;}
+                    catch{throw new TemChanStop("Đã gửi tập kết nhưng chưa xác minh được trạng thái. Kiểm tra WMS, không tập kết lại.");}
+                    reloadedAfterGather=true;
+                    continue;
+                }
                 if(!p.statusValid)
                 {
                     _log.Trace("EVEN","STATUS_NOT_VALID","BLOCKED",_workClock.ElapsedMilliseconds);
