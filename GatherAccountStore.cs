@@ -17,6 +17,7 @@ internal sealed class GatherAccountStore
             null=>"gather-account.dpapi",
             "HY1"=>"gather-account-hy1.dpapi",
             "HY2"=>"gather-account-hy2.dpapi",
+            "CLIENT"=>"gather-client.dpapi",
             _=>throw new ArgumentOutOfRangeException(nameof(slot))
         });
     }
