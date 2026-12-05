@@ -5,8 +5,8 @@ namespace SupraAutoPackLe;
 internal sealed class GatherAccountPanel : UserControl
 {
     private readonly GatherAccountStore _store;
-    private readonly TextBox _username=new(){Width=350,MaxLength=256};
-    private readonly TextBox _password=new(){Width=350,MaxLength=512,UseSystemPasswordChar=true};
+    private readonly TextBox _username=new(){Width=270,MaxLength=256};
+    private readonly TextBox _password=new(){Width=270,MaxLength=512,UseSystemPasswordChar=true};
     private readonly Label _state=new(){AutoSize=true,MaximumSize=new Size(650,0)};
     private readonly Button _save=new(){Text="Lưu tài khoản",Width=145,Height=38};
     private readonly Button _clear=new(){Text="Xóa tài khoản",Width=145,Height=38};
@@ -24,7 +24,7 @@ internal sealed class GatherAccountPanel : UserControl
         layout.Controls.Add(_password);
         layout.Controls.Add(new Label{Text="Để trống mật khẩu nếu giữ nguyên tài khoản đã lưu.",
             AutoSize=true,MaximumSize=new Size(650,0)});
-        var buttons=new FlowLayoutPanel{AutoSize=true,WrapContents=false,Margin=new Padding(0,12,0,8)};
+        var buttons=new FlowLayoutPanel{AutoSize=true,WrapContents=true,MaximumSize=new Size(315,0),Margin=new Padding(0,12,0,8)};
         buttons.Controls.Add(_save);
         buttons.Controls.Add(_clear);
         if(root!=null && slot=="CLIENT")

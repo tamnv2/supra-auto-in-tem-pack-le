@@ -14,7 +14,11 @@ assert.doesNotMatch(script,/fetch\s*\(|XMLHttpRequest|document\.cookie|localStor
 assert.match(script,/__supraSkuAuditV1=\{peek,activate,page100,next\}/);
 assert.match(browser,/ScanSkuAsync/);
 assert.match(browser,/_skuView\.EnsureCoreWebView2Async\(_sharedEnvironment,options\)/);
-assert.match(panel,/skuScan=_browser\.ScanSkuAsync\(so,watched,ct\)/);
+assert.match(panel,/skuScan=_browser\.ScanSkuAsync\(so,watched,skuCancel\.Token\)/);
+assert.match(panel,/CreateLinkedTokenSource\(ct\)/);
+assert.ok(panel.indexOf('skuCancel.Cancel()') < panel.indexOf('await gather.RunAsync(so,ct)'));
+assert.ok(panel.indexOf('await gather.RunAsync(so,ct)') < panel.indexOf('await _browser.ReloadTemChanAsync(so,ct)'));
+assert.ok(panel.indexOf('await _browser.ReloadTemChanAsync(so,ct)') < panel.indexOf('var skuAudit=await skuScan'));
 assert.ok(panel.indexOf('skuScan=_browser.ScanSkuAsync') < panel.indexOf('var p=await WaitAsync(so,x=>x.statusKnown'));
 assert.match(dialog,/UpdateSkuAudit/);
 assert.ok(panel.indexOf('var skuAudit=await skuScan') < panel.indexOf('CARTON_CONFIRMATION_SHOWN'));

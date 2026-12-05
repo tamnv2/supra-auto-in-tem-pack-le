@@ -139,6 +139,9 @@ internal sealed class GatherClient
             var form=p.Form.ToDictionary(x=>x.Key,x=>x.Value switch
             {"{user}"=>account.Username,"{password}"=>account.Password,"{device}"=>config.Username,"{secret}"=>config.Password,_=>x.Value});
             var login=await Send(p,p.Auth,"login",null,new FormUrlEncodedContent(form),ct,true);
+            foreach(var part in Parts(p,login))foreach(var k in new[]{"error","messages"})
+                if(Find(part,p.Fields[k]) is JsonElement value && !Empty(value))throw new GatherFailure("Không thể đăng nhập tài khoản tập kết "+slot+".");
+            if(Field(p,login,"status")!=null)RequireSuccess(p,login);
             token=Field(p,login,"token");
             if(string.IsNullOrWhiteSpace(token))throw new GatherFailure("Không thể đăng nhập tài khoản tập kết "+slot+".");
             var authenticated=await Send(p,p.Auth,"auth",token,Blank(),ct);

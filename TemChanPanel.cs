@@ -591,7 +591,7 @@ internal sealed class TemChanPanel : UserControl
                     Step("Đang xử lý tập kết SO.");
                     try{await gather.RunAsync(so,ct);}
                     catch(GatherFailure ex){throw new TemChanStop(ex.Message);}
-                    catch(OperationCanceledException){throw;}
+                    catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
                     catch{throw new TemChanStop("Không thể thực hiện tập kết. Kiểm tra tài khoản và kết nối WMS.");}
                     try{
                         if(!await _browser.ReloadTemChanAsync(so,ct))
