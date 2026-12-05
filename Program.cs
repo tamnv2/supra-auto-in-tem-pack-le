@@ -37,7 +37,7 @@ internal static class Program
             SaveUiDiagnostic(e.Exception);
             MessageBox.Show("Lỗi giao diện đã được ghi lại trong nhật ký kỹ thuật. "+
                 "Vui lòng kiểm tra hoặc xuất nhật ký để phân tích.",
-                "SUPRA Auto In Tem", MessageBoxButtons.OK,MessageBoxIcon.Warning);
+                "Hỗ trợ in tem chẵn & lẻ", MessageBoxButtons.OK,MessageBoxIcon.Warning);
         };
         Application.Run(new MainForm());
     }

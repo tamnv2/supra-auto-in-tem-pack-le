@@ -17,6 +17,7 @@ internal static class WmsTemChanJs
         el.getAttribute('aria-disabled') !== 'true';
       const unique = els => els.length === 1 ? els[0] : null;
       const expectedStatus = 'đã lưu trữ hàng sau đóng gói';
+      const gatherStatus = 'đã lấy hàng';
       const onlyDigits = value => /^[1-9]\d*$/.test(String(value || '').trim());
       const positiveInt = value => {
         const s = String(value ?? '').trim();
@@ -45,7 +46,12 @@ internal static class WmsTemChanJs
               text==='trạng thái: '+expectedStatus ||
               text==='trạng thái '+expectedStatus;
           });
-        if(headerStatus.length===1) return {known:true,valid:true,source:'ORDER_HEADER_TILE'};
+        const gatherTiles=[...document.querySelectorAll('mat-grid-list mat-grid-tile')]
+          .filter(tile=>visible(tile)&&!tile.closest('mat-dialog-container,[role="dialog"]'))
+          .filter(tile=>[gatherStatus,'trạng thái: '+gatherStatus,'trạng thái '+gatherStatus].includes(norm(tile.innerText||tile.textContent)));
+        if(headerStatus.length===1 && gatherTiles.length===0) return {known:true,valid:true,source:'ORDER_HEADER_TILE'};
+        if(gatherTiles.length===1 && headerStatus.length===0) return {known:true,valid:false,gatherEligible:true,source:'ORDER_HEADER_TILE'};
+        if(gatherTiles.length>0 && headerStatus.length>0 || gatherTiles.length>1)return {known:false,valid:false,source:'HEADER_STATUS_AMBIGUOUS'};
         if(headerStatus.length>1) return {known:false,valid:false,source:'HEADER_STATUS_AMBIGUOUS'};
         const walker = document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
         const labels = [], values = [];
@@ -81,6 +87,7 @@ internal static class WmsTemChanJs
           if (!value)continue;
           if (/^[^:]{2,65}:$/.test(value))break;
           if (value===expectedStatus)return {known:true,valid:true};
+          if (value===gatherStatus)return {known:true,valid:false,gatherEligible:true};
           // A single explicit other status is evidence of not-ready; loose
           // captions or decoration are NOT business-status values.
           if (/^(?:đang|chưa|chờ|đã|hủy|huỷ|mới)\b/u.test(value) && value.length<=110)
@@ -180,7 +187,7 @@ internal static class WmsTemChanJs
         const sku=skuEvidence();
         return {ok:true,reason:!known?'STATUS_NOT_LOCATED':!statusValid?'STATUS_NOT_READY':
               !hasTab?'PACKAGE_TAB_AMBIGUOUS':'OK',
-          statusKnown:known,statusValid,statusSource:evidence.source || (known?'LABEL':'UNKNOWN'),tabReady:hasTab,
+          statusKnown:known,statusValid,gatherEligible:evidence.gatherEligible===true,statusSource:evidence.source || (known?'LABEL':'UNKNOWN'),tabReady:hasTab,
           tabSelected:selectedTab(),printCount:printButtons().length,
           ...sku,
           ...modalInfo(so)};

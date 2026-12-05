@@ -201,6 +201,21 @@ for(const total of ['1.5','0','-2']){
   assert.equal(f.api.perform('OPEN_PRINT',f.so).reason,'STATUS_NOT_READY');
 }
 {
+  const f=fixture({status:'Đã lấy hàng'});
+  assert.equal(f.api.peek(f.so).gatherEligible,true);
+  assert.equal(f.api.peek(f.so).statusValid,false);
+  assert.equal(f.api.perform('OPEN_PRINT',f.so).ok,false);
+  assert.equal(f.api.peek('OTHER123').ok,false);
+}
+for (const status of ['Đã lấy hàng sau đóng gói','Đã kiểm đếm và đóng gói','Đang lấy hàng']) {
+  const f=fixture({status});
+  assert.notEqual(f.api.peek(f.so).gatherEligible,true);
+}
+{
+  const f=fixture({status:'Đã lấy hàng',duplicateStatusTiles:true});
+  assert.notEqual(f.api.peek(f.so).gatherEligible,true);
+}
+{
   const f=fixture({prints:2});
   f.api.perform('TAB',f.so);
   assert.equal(f.api.perform('OPEN_PRINT',f.so).ok,false);

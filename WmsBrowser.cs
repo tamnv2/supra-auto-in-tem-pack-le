@@ -80,6 +80,7 @@ internal sealed class TemChanPeek
     public string reason {get;set;}="";
     public bool statusKnown {get;set;}
     public bool statusValid {get;set;}
+    public bool gatherEligible {get;set;}
     public string statusSource {get;set;}="";
     public bool tabReady {get;set;}
     public bool tabSelected {get;set;}
@@ -663,6 +664,17 @@ internal sealed class WmsBrowser : UserControl
             "https://wms-supra.winmart.vn/sft3/app/saleorder/details/"+
             Uri.EscapeDataString(so)+"?PickType=PickOrder");
         return true;
+    }
+    public async Task<bool> ReloadTemChanAsync(string so,CancellationToken ct)
+    {
+        if(!_temChanMode||!Ready||_view.CoreWebView2 is not { } core)return false;
+        var expected="https://wms-supra.winmart.vn/sft3/app/saleorder/details/"+Uri.EscapeDataString(so)+"?PickType=PickOrder";
+        if(!string.Equals(core.Source,expected,StringComparison.OrdinalIgnoreCase))return false;
+        var done=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        EventHandler<CoreWebView2NavigationCompletedEventArgs> handler=(_,e)=>done.TrySetResult(e.IsSuccess&&string.Equals(core.Source,expected,StringComparison.OrdinalIgnoreCase));
+        core.NavigationCompleted+=handler;
+        try{core.Reload();return await done.Task.WaitAsync(TimeSpan.FromSeconds(30),ct);}
+        finally{core.NavigationCompleted-=handler;}
     }
     public async Task<TemChanPeek?> TemChanPeekAsync(string so)
     {

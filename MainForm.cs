@@ -30,6 +30,7 @@ public sealed class MainForm : Form
     private readonly TabPage _skuWatchTab=new("SKU CẦN KIỂM TRA");
     private readonly TabPage _evenPrintHistoryTab=new("LỊCH SỬ IN TEM");
     private readonly TabPage _settingsTab=new("CÀI ĐẶT");
+    private readonly TabPage _gatherAccountTab=new("Tài khoản tập kết");
     private TemChanPanel? _temChanPanel;
     private bool _temChanMode;
     private bool _switchingOperation;
@@ -117,7 +118,7 @@ public sealed class MainForm : Form
         catch { /* Windows will display the EXE resource icon when available. */ }
         ShowIcon=true;
         ShowInTaskbar=true;
-        Text="WMS Packing & Productivity Assistant | "+Application.ProductVersion;
+        Text="Hỗ trợ in tem chẵn & lẻ | "+Application.ProductVersion;
         _store.Trace("APP","START","DONE");
         Font=new Font("Segoe UI",10);
         MinimumSize=new Size(1040,675);Width=1380;Height=850;
@@ -445,7 +446,7 @@ public sealed class MainForm : Form
         if(temChan)
             _temChanPanel?.PrinterProgress(
                 "Kiểm tra WMS thủ công rồi bấm SUPRA SẴN SÀNG.");
-        Text="WMS Packing & Productivity Assistant | "+
+        Text="Hỗ trợ in tem chẵn & lẻ | "+
             (temChan?"IN TEM CHẴN":"IN TEM LẺ AUTO")+" | "+Application.ProductVersion;
         UpdateControls();
         UpdateBrowserToggle();
@@ -484,7 +485,7 @@ public sealed class MainForm : Form
                 TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
         };
         var title=new Panel{Dock=DockStyle.Top,Height=62,BackColor=_navy};
-        title.Controls.Add(new Label{Text="WMS  |  HỖ TRỢ ĐÓNG GÓI VÀ GHI NHẬN NĂNG SUẤT",UseMnemonic=false,Dock=DockStyle.Fill,
+        title.Controls.Add(new Label{Text="Hỗ trợ in tem chẵn & lẻ",UseMnemonic=false,Dock=DockStyle.Fill,
             Padding=new Padding(18,0,0,0),TextAlign=ContentAlignment.MiddleLeft,
             ForeColor=Color.White,Font=new Font("Segoe UI",17,FontStyle.Bold)});
         var root=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=5,Padding=new Padding(16,12,16,12)};
@@ -625,6 +626,18 @@ public sealed class MainForm : Form
         _settingsTab.Controls.Add(BuildOperationSettings());
         _tabs.TabPages.AddRange([_operationTab,_webTab,_productionTab,_aboutTab,_settingsTab]);
         _tabs.SelectedTab=_webTab; // Visible on the very first frame, before async login begins.
+        var gatherLayout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=2,Padding=new Padding(8)};
+        gatherLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
+        gatherLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
+        gatherLayout.RowStyles.Add(new RowStyle(SizeType.Percent,50));
+        gatherLayout.RowStyles.Add(new RowStyle(SizeType.Percent,50));
+        gatherLayout.Controls.Add(new GatherAccountPanel(new GatherAccountStore(_store.Root,"HY1"),"Kho HY1",_store.Root,"HY1"),0,0);
+        gatherLayout.Controls.Add(new GatherAccountPanel(new GatherAccountStore(_store.Root,"HY2"),"Kho HY2",_store.Root,"HY2"),1,0);
+        var clientPanel=new GatherAccountPanel(new GatherAccountStore(_store.Root,"CLIENT"),"Xác thực tập kết",_store.Root,"CLIENT");
+        gatherLayout.Controls.Add(clientPanel,0,1);
+        gatherLayout.SetColumnSpan(clientPanel,2);
+        _gatherAccountTab.Controls.Add(gatherLayout);
+        _tabs.TabPages.Add(_gatherAccountTab);
         _tabs.SelectedIndexChanged+=(_,_)=>{
             if(_switchingOperation)return;
             // Only known tab IDs, never user or browser data.
@@ -634,7 +647,8 @@ public sealed class MainForm : Form
                     _tabs.SelectedTab==_webTab?3:
                     _tabs.SelectedTab==_settingsTab?4:
                     _tabs.SelectedTab==_skuWatchTab?6:
-                    _tabs.SelectedTab==_evenPrintHistoryTab?7:5));
+                    _tabs.SelectedTab==_evenPrintHistoryTab?7:
+                     _tabs.SelectedTab==_gatherAccountTab?8:5));
             UpdateBrowserToggle();
             if(_tabs.SelectedTab==_productionTab)
                 RefreshProduction(_store.FilterHistory(DateTime.Today,DateTime.Today));

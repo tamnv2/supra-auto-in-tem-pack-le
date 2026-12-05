@@ -8,11 +8,11 @@
     <AssemblyName>WmsPackingAssistant</AssemblyName>
     <ApplicationIcon>assets\WmsPackingAssistant.ico</ApplicationIcon>
     <RootNamespace>SupraAutoPackLe</RootNamespace>
-    <Version>1.8.16</Version>
+    <Version>1.8.17</Version>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <AssemblyTitle>WMS Packing &amp; Productivity Assistant</AssemblyTitle>
-    <Product>WMS Packing &amp; Productivity Assistant</Product>
+    <AssemblyTitle>Hỗ trợ in tem chẵn &amp; lẻ</AssemblyTitle>
+    <Product>Hỗ trợ in tem chẵn &amp; lẻ</Product>
     <Description>Warehouse packing workflow assistance and local productivity records</Description>
   </PropertyGroup>
   <ItemGroup>
@@ -21,6 +21,7 @@
     <None Update="Create-Desktop-Shortcut.cmd" CopyToPublishDirectory="PreserveNewest" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3351.48"/>
     <PackageReference Include="ClosedXML" Version="0.104.2"/>
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0"/>
   </ItemGroup>
   <!-- Generate the same icon on developer workstations and Windows CI. -->
   <Target Name="BuildWmsAssistantIcon" BeforeTargets="PrepareForBuild" Condition="'$(OS)'=='Windows_NT'">
