@@ -18,9 +18,14 @@ internal sealed class GatherClient
         {Timeout=TimeSpan.FromSeconds(60)};
     private static readonly SemaphoreSlim Gate=new(1,1);
     private readonly string _root;
-    public GatherClient(string root)=>_root=root;
-    private static GatherProfile Profile()
+    private readonly HttpClient _http;
+    private readonly GatherProfile? _testProfile;
+    public GatherClient(string root){_root=root;_http=Http;}
+    internal GatherClient(string root,HttpClient testTransport,GatherProfile testProfile)
+    {_root=root;_http=testTransport;_testProfile=testProfile;}
+    private GatherProfile Profile()
     {
+        if(_testProfile!=null)return _testProfile;
         var path=Path.Combine(AppContext.BaseDirectory,"gather-profile.json");
         if(!File.Exists(path))throw new GatherFailure("Chưa cài cấu hình tập kết nội bộ.");
         var bytes=File.ReadAllBytes(path);
@@ -76,7 +81,7 @@ internal sealed class GatherClient
             var v=Find(part,p.Fields[key]);
             if(!v.HasValue || v.Value.ValueKind==JsonValueKind.Null)continue;
             var val=v.Value.ToString().Trim();
-            if(result!=null && !string.Equals(result,val,StringComparison.OrdinalIgnoreCase))
+            if(result!=null && !string.Equals(result,val,StringComparison.Ordinal))
                 throw new GatherFailure("Phản hồi tập kết mâu thuẫn.");
             result=val;
         }
@@ -93,7 +98,12 @@ internal sealed class GatherClient
             foreach(var key in new[]{"error","messages"})
             {
                 var err=Find(part,p.Fields[key]);
-                if(err.HasValue && !Empty(err.Value))throw new GatherFailure("WMS từ chối tác vụ tập kết.");
+                if(err.HasValue && !Empty(err.Value))
+                {
+                    var code=Find(part,p.Fields["error"])?.ToString();
+                    var safe=p.KnownErrors.FirstOrDefault(x=>x==code);
+                    throw new GatherFailure("WMS từ chối tác vụ tập kết"+(safe==null?".":" ("+safe+")."));
+                }
             }
             var s=Find(part,p.Fields["status"]);
             if(!s.HasValue)continue;
@@ -102,7 +112,7 @@ internal sealed class GatherClient
         }
         if(!ok)throw new GatherFailure("WMS thiếu xác nhận thành công.");
     }
-    private static async Task<JsonElement> Send(GatherProfile p,string root,string action,string? token,
+    private async Task<JsonElement> Send(GatherProfile p,string root,string action,string? token,
         HttpContent? body,CancellationToken ct,bool login=false,bool logout=false)
     {
         var uri=new Uri(new Uri(root),p.Paths[action]);
@@ -113,7 +123,7 @@ internal sealed class GatherClient
         if(token!=null)req.Headers.Authorization=new AuthenticationHeaderValue("Bearer",token);
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(60));
-        using var res=await Http.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,timeout.Token);
+        using var res=await _http.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,timeout.Token);
         if(logout && (res.IsSuccessStatusCode || res.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden))return default;
         if(!res.IsSuccessStatusCode)throw new GatherFailure(login?"Không thể đăng nhập tài khoản tập kết.":"WMS trả lỗi kết nối hoặc từ chối tác vụ.");
         using var stream=await res.Content.ReadAsStreamAsync(timeout.Token);
@@ -134,8 +144,11 @@ internal sealed class GatherClient
         var config=new GatherAccountStore(_root,"CLIENT").Load()??throw new GatherFailure("Chưa có cấu hình xác thực WMS được cấp phép.");
         await Gate.WaitAsync(ct);
         string? token=null;
+        FileStream? localLock=null;
         try
         {
+            try{localLock=new FileStream(Path.Combine(_root,"gather-operation.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}
+            catch(IOException){throw new GatherFailure("Một cửa sổ khác đang thực hiện tập kết.");}
             var form=p.Form.ToDictionary(x=>x.Key,x=>x.Value switch
             {"{user}"=>account.Username,"{password}"=>account.Password,"{device}"=>config.Username,"{secret}"=>config.Password,_=>x.Value});
             var login=await Send(p,p.Auth,"login",null,new FormUrlEncodedContent(form),ct,true);
@@ -158,6 +171,7 @@ internal sealed class GatherClient
                 try{using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(12));await Send(p,p.Auth,"logout",token,Blank(),timeout.Token,logout:true);}
                 catch{/* No disclosure of credentials or retry of an uncertain operation. */}
             }
+            localLock?.Dispose();
             Gate.Release();
         }
     }
@@ -195,6 +209,7 @@ internal sealed class GatherClient
                 var result=await Send(p,r.Root,"scan",token,Json(Scan(point.ToUpperInvariant(),so,jobId,pickId)),ct);
                 RequireSuccess(p,result);
             }
+            catch(GatherFailure ex){throw new GatherFailure("Chưa xác minh kết quả tập kết. "+ex.Message+" Kiểm tra WMS; không tự gửi lại.");}
             catch{throw new GatherFailure("Chưa xác minh kết quả tập kết. Kiểm tra WMS; không tự gửi lại.");}
         },ct);
     }

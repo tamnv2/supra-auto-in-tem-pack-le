@@ -48,6 +48,7 @@ internal static class StartupSmoke
             }
             if(GatherClient.IsActivated(tmp))throw new Exception("GATHER_ACTIVATION_INITIAL");
             if(GatherClient.Activate(tmp,"wrong-password"))throw new Exception("GATHER_ACTIVATION_INVALID");
+            GatherMockSmoke.Run(tmp).GetAwaiter().GetResult();
             store.SavePeople(["Người thử A","Người thử B","Người thử A"]);
             if(store.LoadPeople().Count!=2)throw new Exception("PEOPLE_DEDUP_FAILED");
             store.AppendHistory(new HistoryRow("15/10/2026","08:00:00","08:00:09",9,
