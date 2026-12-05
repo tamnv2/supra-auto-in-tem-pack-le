@@ -65,8 +65,8 @@ internal sealed class GatherAccountPanel : UserControl
         layout.Controls.Add(buttons);
         layout.Controls.Add(_state);
         Controls.Add(layout);
-        _save.Click+=(_,_)=>Save();
-        _clear.Click+=(_,_)=>ClearAccount();
+        _save.Click+=(_,_)=>{Save();RefreshSession();};
+        _clear.Click+=(_,_)=>{ClearAccount();RefreshSession();};
         Reload();
         RefreshSession();
     }

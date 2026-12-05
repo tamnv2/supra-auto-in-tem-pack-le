@@ -305,8 +305,16 @@ internal sealed class GatherClient
             throw new GatherFailure(phase+" "+slot+": "+ex.Message);
         }
         catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
-        catch(OperationCanceledException){throw new GatherFailure(phase+" "+slot+": Hết thời gian chờ WMS.");}
-        catch(HttpRequestException){throw new GatherFailure(phase+" "+slot+": Không kết nối được WMS.");}
+        catch(OperationCanceledException)
+        {
+            if(newLogin)Sessions.Save(new(null,null,true));
+            throw new GatherFailure(phase+" "+slot+": Hết thời gian chờ WMS.");
+        }
+        catch(HttpRequestException)
+        {
+            if(newLogin)Sessions.Save(new(null,null,true));
+            throw new GatherFailure(phase+" "+slot+": Không kết nối được WMS.");
+        }
         catch(JsonException)
         {
             if(newLogin)Sessions.Save(new(null,null,true));
