@@ -12,6 +12,16 @@ internal static class StartupSmoke
         try
         {
             var store=new LocalStore(tmp);
+            var gather=new GatherAccountStore(tmp);
+            if(gather.Load() is not null)throw new Exception("GATHER_INITIAL_NOT_EMPTY");
+            var testAccount=new GatherAccount("sample-account","sample-password-unique-test");
+            gather.Save(testAccount);
+            if(new GatherAccountStore(tmp).Load()!=testAccount)throw new Exception("GATHER_ROUNDTRIP_FAILED");
+            var encrypted=File.ReadAllBytes(Path.Combine(tmp,"gather-account.dpapi"));
+            if(System.Text.Encoding.UTF8.GetString(encrypted).Contains(testAccount.Password,StringComparison.Ordinal))
+                throw new Exception("GATHER_PLAINTEXT");
+            gather.Clear();
+            if(gather.Load() is not null)throw new Exception("GATHER_CLEAR_FAILED");
             store.SavePeople(["Người thử A","Người thử B","Người thử A"]);
             if(store.LoadPeople().Count!=2)throw new Exception("PEOPLE_DEDUP_FAILED");
             store.AppendHistory(new HistoryRow("15/10/2026","08:00:00","08:00:09",9,
