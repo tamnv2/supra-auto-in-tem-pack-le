@@ -13,11 +13,19 @@ internal static class GatherMockSmoke
     {
         public readonly List<string> Calls=[];
         public int Scans;
+        public bool Revoked;
+        public bool RejectLogout;
+        public bool RevokeCommit;
+        public bool DenyAuth;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req,CancellationToken ct)
         {
             var action=req.RequestUri!.AbsolutePath.Trim('/');
             Calls.Add(action);
             var text=req.Content==null?"":await req.Content.ReadAsStringAsync(ct);
+            if(action=="logout" && RejectLogout)return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+            if(action!="login" && Revoked)return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+            if(action=="auth" && DenyAuth)return new HttpResponseMessage(HttpStatusCode.Forbidden);
+            if(action=="scan" && RevokeCommit && Scans%2==1){Scans++;return new HttpResponseMessage(HttpStatusCode.Unauthorized);}
             string reply=action switch
             {
                 "login"=>scenario=="bad-login"?"{\"error\":\"bad\"}":"{\"token\":\"fake-token\"}",
@@ -52,7 +60,7 @@ internal static class GatherMockSmoke
             Scans++;
             using var doc=JsonDocument.Parse(text);
             var e=doc.RootElement;
-            if(Scans==1)
+            if(Scans%2==1)
             {
                 if(e.GetProperty("code").GetString()!="ORDER123"||e.GetProperty("order").ValueKind!=JsonValueKind.Null)
                     throw new Exception("MOCK_SCAN_WRONG_ORDER");
@@ -60,7 +68,7 @@ internal static class GatherMockSmoke
                     scenario=="scan-flat"?"{\"order\":\"ORDER123\",\"point\":\"P\",\"job\":\"J\",\"pick\":\"L\"}":
                     "{\"status\":true,\"data\":{\"order\":\"ORDER123\",\"point\":\"P\",\"job\":\"J\",\"pick\":\"L\"}}";
             }
-            if(Scans!=2||e.GetProperty("code").GetString()!="P"||e.GetProperty("order").GetString()!="ORDER123"||
+            if(e.GetProperty("code").GetString()!="P"||e.GetProperty("order").GetString()!="ORDER123"||
                 e.GetProperty("job").GetString()!="J"||e.GetProperty("pick").GetString()!="L")
                 throw new Exception("MOCK_COMMIT_WRONG_PAYLOAD");
             return scenario=="commit-fail"?"{\"status\":true,\"data\":{\"status\":false}}":
@@ -91,9 +99,14 @@ internal static class GatherMockSmoke
         }
         foreach(var scenario in new[]{"bad-login","wrong-site","other-job","missing-pending","wrong-order","commit-fail","commit-missing-status","success","auth-flat","auth-nested","auth-empty-status","auth-missing-site","auth-blank-site","auth-alias","auth-conflicting-site","auth-no-site-bad-job","auth-no-site-wrong-job-site","auth-false","auth-nested-false","auth-error","scan-flat"})
         {
+            var isolated=Path.Combine(mockRoot,scenario);
+            Directory.CreateDirectory(isolated);
+            File.Copy(Path.Combine(mockRoot,"gather-activation.dpapi"),Path.Combine(isolated,"gather-activation.dpapi"));
+            new GatherAccountStore(isolated,"HY1").Save(new("sample","fake"));
+            new GatherAccountStore(isolated,"CLIENT").Save(new("device","sample-key"));
             using var fake=new Fake(scenario);
             using var http=new HttpClient(fake);
-            var client=new GatherClient(mockRoot,http,p);
+            var client=new GatherClient(isolated,http,p);
             client.Confirm("ORDER123");
             if(scenario.StartsWith("auth-",StringComparison.Ordinal))
             {
@@ -118,7 +131,7 @@ internal static class GatherMockSmoke
             if((scenario is "wrong-site" or "auth-conflicting-site" or "auth-false" or "auth-nested-false" or "auth-error") && fake.Calls.Contains("pending"))
                 throw new Exception("GATHER_INVALID_IDENTITY_PREFLIGHT");
             if(client.Pending("ORDER123")!=(expected==2))throw new Exception("GATHER_MOCK_PENDING_"+scenario);
-            if(scenario!="bad-login" && fake.Calls.LastOrDefault()!="logout")throw new Exception("GATHER_MOCK_LOGOUT_"+scenario);
+            if(fake.Calls.Contains("logout"))throw new Exception("GATHER_UNREQUESTED_LOGOUT_"+scenario);
             if(expected==2)
             {
                 int count=fake.Calls.Count;
@@ -127,5 +140,71 @@ internal static class GatherMockSmoke
                 if(fake.Calls.Count!=count)throw new Exception("GATHER_MOCK_DUPLICATE_NETWORK");
             }
         }
+        // Restart, repeated orders, explicit logout, server revocation and ambiguous writes.
+        using var lifecycleFake=new Fake("success");
+        using var lifecycleHttp=new HttpClient(lifecycleFake);
+        var active=new GatherClient(mockRoot,lifecycleHttp,p);
+        if(!await active.StartAsync(CancellationToken.None))throw new Exception("GATHER_START_LOGIN");
+        if(lifecycleFake.Calls.Count(x=>x=="login")!=1||lifecycleFake.Calls.Count(x=>x=="auth")!=1)
+            throw new Exception("GATHER_START_CALLS");
+        if(Encoding.UTF8.GetString(File.ReadAllBytes(Path.Combine(mockRoot,"gather-session.dpapi"))).Contains("fake-token",StringComparison.Ordinal))
+            throw new Exception("GATHER_SESSION_PLAINTEXT");
+        for(int i=0;i<3;i++)
+        {
+            await new GatherClient(mockRoot,lifecycleHttp,p).RunAsync("ORDER123",CancellationToken.None);
+            active.Confirm("ORDER123");
+        }
+        if(lifecycleFake.Calls.Count(x=>x=="login")!=1||lifecycleFake.Calls.Count(x=>x=="auth")!=1||lifecycleFake.Calls.Contains("logout"))
+            throw new Exception("GATHER_SESSION_NOT_REUSED");
+        var reopened=new GatherClient(mockRoot,lifecycleHttp,p);
+        if(!await reopened.StartAsync(CancellationToken.None)||lifecycleFake.Calls.Count(x=>x=="login")!=1||
+           lifecycleFake.Calls.Count(x=>x=="auth")!=2)throw new Exception("GATHER_RESTART_SESSION");
+        lifecycleFake.DenyAuth=true;
+        try{await reopened.StartAsync(CancellationToken.None);throw new Exception("GATHER_RESTART_DENIAL_IGNORED");}
+        catch(GatherFailure){}
+        var deniedState=new GatherSessionStore(mockRoot).Load();
+        if(!deniedState.Paused||deniedState.Token==null)throw new Exception("GATHER_DENIED_STATE");
+        int deniedCalls=lifecycleFake.Calls.Count;
+        try{await reopened.RunAsync("ORDER123",CancellationToken.None);throw new Exception("GATHER_DENIED_SCAN");}
+        catch(GatherFailure){}
+        if(lifecycleFake.Calls.Count!=deniedCalls)throw new Exception("GATHER_DENIED_NETWORK");
+        lifecycleFake.DenyAuth=false;
+        await reopened.TestAsync("HY1",CancellationToken.None);
+        if(new GatherSessionStore(mockRoot).Load().Paused||lifecycleFake.Calls.Count(x=>x=="login")!=1)
+            throw new Exception("GATHER_RESUME_VALID_TOKEN");
+        try{reopened.ChangeSettings(()=>throw new Exception("GATHER_SETTINGS_WHILE_ACTIVE"));throw new Exception("GATHER_SETTINGS_UNLOCKED");}
+        catch(GatherFailure){}
+        lifecycleFake.RejectLogout=true;
+        try{await reopened.LogoutAsync(CancellationToken.None);throw new Exception("GATHER_LOGOUT_FALSE_SUCCESS");}
+        catch(GatherFailure){}
+        if(new GatherSessionStore(mockRoot).Load().Token==null)throw new Exception("GATHER_LOGOUT_LOST_TOKEN");
+        lifecycleFake.RejectLogout=false;
+        await reopened.LogoutAsync(CancellationToken.None);
+        int stoppedCalls=lifecycleFake.Calls.Count;
+        if(await new GatherClient(mockRoot,lifecycleHttp,p).StartAsync(CancellationToken.None))
+            throw new Exception("GATHER_LOGOUT_RESTARTED");
+        try{await reopened.RunAsync("ORDER123",CancellationToken.None);throw new Exception("GATHER_LOGOUT_SCAN_RESTARTED");}
+        catch(GatherFailure){}
+        if(lifecycleFake.Calls.Count!=stoppedCalls)throw new Exception("GATHER_LOGOUT_NETWORK");
+        await reopened.TestAsync("HY1",CancellationToken.None);
+        if(lifecycleFake.Calls.Count(x=>x=="login")!=2)throw new Exception("GATHER_MANUAL_LOGIN");
+        lifecycleFake.Revoked=true;
+        int before=lifecycleFake.Calls.Count;
+        try{await reopened.RunAsync("ORDER123",CancellationToken.None);throw new Exception("GATHER_REVOKED_ALLOWED");}
+        catch(GatherFailure){}
+        if(lifecycleFake.Calls.Count!=before+1||!new GatherSessionStore(mockRoot).Load().Paused)
+            throw new Exception("GATHER_REVOCATION_RETRY");
+        lifecycleFake.Revoked=false;
+        if(await reopened.StartAsync(CancellationToken.None))throw new Exception("GATHER_REVOCATION_RESTART");
+        await reopened.TestAsync("HY1",CancellationToken.None);
+        lifecycleFake.RevokeCommit=true;
+        try{await reopened.RunAsync("ORDER123",CancellationToken.None);throw new Exception("GATHER_COMMIT_REVOKED_ALLOWED");}
+        catch(GatherFailure){}
+        if(!reopened.Pending("ORDER123")||!new GatherSessionStore(mockRoot).Load().Paused)
+            throw new Exception("GATHER_COMMIT_REVOKED_MARKER");
+        before=lifecycleFake.Calls.Count;
+        try{await reopened.RunAsync("ORDER123",CancellationToken.None);throw new Exception("GATHER_COMMIT_REPLAY");}
+        catch(GatherFailure){}
+        if(lifecycleFake.Calls.Count!=before)throw new Exception("GATHER_COMMIT_REPLAY_NETWORK");
     }
 }

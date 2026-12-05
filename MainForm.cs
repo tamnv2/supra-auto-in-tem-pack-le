@@ -31,6 +31,7 @@ public sealed class MainForm : Form
     private readonly TabPage _evenPrintHistoryTab=new("LỊCH SỬ IN TEM");
     private readonly TabPage _settingsTab=new("CÀI ĐẶT");
     private readonly TabPage _gatherAccountTab=new("Tài khoản tập kết");
+    private GatherAccountPanel? _gatherPanel;
     private TemChanPanel? _temChanPanel;
     private bool _temChanMode;
     private bool _switchingOperation;
@@ -145,6 +146,7 @@ public sealed class MainForm : Form
                 SwitchOperation(true,true);
             }
             _tabs.SelectedTab=_webTab;
+            if(_gatherPanel!=null)_= _gatherPanel.StartSessionAsync();
             try
             {
                 await _browser.InitializeAsync();
@@ -170,6 +172,13 @@ public sealed class MainForm : Form
             }
         };
         FormClosing+=(_,e)=>{
+            if(_gatherPanel?.SessionBusy==true)
+            {
+                e.Cancel=true;
+                MessageBox.Show(this,"Đang xử lý phiên tập kết. Vui lòng hoàn tất thao tác trước khi đóng.","Tài khoản tập kết",MessageBoxButtons.OK,MessageBoxIcon.Information);
+                return;
+            }
+            // Closing never expires the independent gathering session.
             if(_temChanPanel?.IsBusy==true)
             {
                 e.Cancel=true;
@@ -630,7 +639,8 @@ public sealed class MainForm : Form
         gatherLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
         gatherLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
         gatherLayout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
-        gatherLayout.Controls.Add(new GatherAccountPanel(new GatherAccountStore(_store.Root,"HY1"),"Kho HY1",_store.Root,"HY1"),0,0);
+        _gatherPanel=new GatherAccountPanel(new GatherAccountStore(_store.Root,"HY1"),"Kho HY1",_store.Root,"HY1");
+        gatherLayout.Controls.Add(_gatherPanel,0,0);
         var clientPanel=new GatherAccountPanel(new GatherAccountStore(_store.Root,"CLIENT"),"Xác thực tập kết",_store.Root,"CLIENT");
         gatherLayout.Controls.Add(clientPanel,1,0);
         _gatherAccountTab.Controls.Add(gatherLayout);
