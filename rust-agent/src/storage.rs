@@ -237,7 +237,7 @@ pub fn relocate(source:&Path,target:&Path,loc:&Location,config:&Path)->io::Resul
     #[test]fn group_inventory_and_cache(){let d=tempfile::tempdir().unwrap();fixture(d.path());let s=scan(d.path()).unwrap();assert_eq!(s.total().files,5);assert_eq!(s.groups[0].bytes,7);assert_eq!(s.groups[1].bytes,7);assert_eq!(s.groups[4].bytes,6);save_cache(&s).unwrap();assert_eq!(cached(d.path()).unwrap().total(),s.total());}
     #[test]fn relocate_and_restore_keep_source_and_pending(){let d=tempfile::tempdir().unwrap();let a=d.path().join("old");let b=d.path().join("new");let config=d.path().join("location.json");fixture(&a);
         let loc=Location{root:a.clone(),backups:vec![]};let next=relocate(&a,&b,&loc,&config).unwrap();assert!(a.exists());assert_eq!(fs::read(b.join("gather-pending-x.lock")).unwrap(),b"pending");
-        fs::write(b.join("PrintHistory/new.jsonl"),b"new").unwrap();let back=relocate(&b,&a,&next,&config).unwrap();assert_eq!(normalized(&back.root),normalized(&a));assert!(a.join("PrintHistory/new.jsonl").exists());assert!(b.exists());assert_eq!(back.backups.len(),2);}
+        fs::write(b.join("PrintHistory/new.jsonl"),b"new").unwrap();let back=relocate(&b,&a,&next,&config).unwrap();assert_eq!(normalized(&safe_existing_path(&back.root).unwrap()),normalized(&safe_existing_path(&a).unwrap()));assert!(a.join("PrintHistory/new.jsonl").exists());assert!(b.exists());assert_eq!(back.backups.len(),2);}
     #[cfg(windows)]
     #[test]fn locked_source_is_not_moved(){
         let d=tempfile::tempdir().unwrap();let a=d.path().join("source");let b=d.path().join("target");fixture(&a);
