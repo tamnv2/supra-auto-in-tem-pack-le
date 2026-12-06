@@ -192,3 +192,5 @@ for (const status of ['Đã lấy hàng sau đóng gói','Đã kiểm đếm và
 }
 console.log('Even carton confirmation and dual-operation checks PASS: status, exact SO, integer box range, unique print, one-shot click');
 
+
+{const f=fixture({sku:'1',units:'24',total:'3',begin:'1',end:'3'});assert.equal(f.api.perform('TAB',f.so).ok,true);assert.equal(f.api.perform('OPEN_PRINT',f.so).ok,true);assert.equal(f.api.peek(f.so).fullRange,true);assert.equal(f.api.peek(f.so).total,3);assert.equal(f.api.perform('PRINT_LABEL',f.so).ok,true);assert.equal(f.commands(),1);}

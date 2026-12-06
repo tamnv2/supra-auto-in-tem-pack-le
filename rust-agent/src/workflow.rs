@@ -9,8 +9,11 @@ pub struct Cartons { pub sku_count: u32, pub begin: u32, pub finish: u32, pub to
 impl Cartons {
     pub fn printable(self) -> bool {
         self.sku_count > 0 && self.begin == 1 && self.total > 0 &&
-        self.finish == self.total && (self.sku_count != 1 || self.total == 1)
+        self.finish == self.total
     }
+}
+pub fn auto_print(cartons:Cartons, audit_complete:bool, matches:usize)->bool {
+    cartons.printable() && cartons.sku_count==1 && cartons.total==1 && audit_complete && matches==0
 }
 pub fn correction_valid(quantity: u32, reason: &str) -> bool {
     (1..=999999).contains(&quantity) && (3..=300).contains(&reason.trim().encode_utf16().count())
@@ -91,10 +94,17 @@ impl Job {
 mod tests {
     use super::*;
     fn page() -> Page { Page { size: 100, start: 1, end: 2, rows: 2, total: 2, last: true } }
-    #[test] fn one_sku_must_be_one_carton() {
-        assert!(!Cartons { sku_count:1,begin:1,finish:2,total:2 }.printable());
+    #[test] fn one_sku_multiple_cartons_valid() {
+        assert!(Cartons { sku_count:1,begin:1,finish:2,total:2 }.printable());
         assert!(Cartons { sku_count:1,begin:1,finish:1,total:1 }.printable());
         assert!(!Cartons { sku_count:2,begin:2,finish:3,total:3 }.printable());
+    }
+    #[test] fn auto_only_single_carton_without_warning() {
+        let c=Cartons{sku_count:1,begin:1,finish:1,total:1};
+        assert!(auto_print(c,true,0));assert!(!auto_print(c,true,1));assert!(!auto_print(c,false,0));
+        assert!(!auto_print(Cartons{finish:2,total:2,..c},true,0));
+        assert!(!auto_print(Cartons{sku_count:2,..c},true,0));
+        assert!(!auto_print(Cartons{begin:2,..c},true,0));
     }
     #[test] fn incomplete_sku_blocks_confirmation() {
         let mut j=Job::default(); assert!(j.start("SO123",true));

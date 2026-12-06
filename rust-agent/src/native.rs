@@ -27,6 +27,9 @@ thread_local!{
     static MODAL_RESULT:Cell<i32>=const{Cell::new(-1)};
     static ACTIVE_NAV:Cell<u16>=const{Cell::new(NAV_BASE)};
     static FONTS:RefCell<HashMap<(u32,i32,bool),HFONT>>=RefCell::new(HashMap::new());
+    static AUX:RefCell<Option<Box<dyn FnMut(u16)>>>=RefCell::new(None);
+    static TOAST:Cell<HWND>=const{Cell::new(HWND(std::ptr::null_mut()))};
+    static BRUSHES:RefCell<HashMap<u32,HBRUSH>>=RefCell::new(HashMap::new());
     static BG:Cell<HBRUSH>=const{Cell::new(HBRUSH(std::ptr::null_mut()))};
 }
 fn enqueue(event:Event){EVENTS.with(|q|q.borrow_mut().push_back(event));}
@@ -34,11 +37,35 @@ pub fn event()->Option<Event>{EVENTS.with(|q|q.borrow_mut().pop_front())}
 pub fn discard_commands(){EVENTS.with(|q|q.borrow_mut().retain(|e|!matches!(e,Event::Command(_))));}
 pub fn busy(v:bool,cancel:Option<Arc<AtomicBool>>){BUSY.with(|x|x.set(v));CANCEL.with(|x|*x.borrow_mut()=cancel);}
 pub fn active_nav(id:u16){ACTIVE_NAV.with(|x|x.set(id));}
-pub fn request_stop(owner:HWND){
-    if ask(owner,"DỪNG IN TEM","Dừng thao tác đang chạy? Nếu lệnh in hoặc sửa kiện đã gửi, phải kiểm tra WMS/máy in trước khi xử lý tiếp."){
-        CANCEL.with(|c|{if let Some(c)=c.borrow().as_ref(){c.store(true,Ordering::Release);}});
-    }
+pub fn auxiliary(handler:Option<Box<dyn FnMut(u16)>>){AUX.with(|a|*a.borrow_mut()=handler);}
+fn dispatch_aux(id:u16){
+    let handler=AUX.with(|a|a.borrow_mut().take());
+    if let Some(mut h)=handler{h(id);AUX.with(|a|*a.borrow_mut()=Some(h));}
 }
+fn close_toast(owner:HWND){
+    unsafe{let _=KillTimer(Some(owner),99);}
+    TOAST.with(|t|{let h=t.replace(HWND::default());if !h.0.is_null(){unsafe{let _=DestroyWindow(h);}}});
+}
+pub fn toast(owner:HWND,message:&str){
+    close_toast(owner);
+    let c=wide(MODAL_CLASS);let t=wide("");let w=scale(owner,410);let h=scale(owner,96);
+    let mut area=RECT::default();
+    unsafe{let _=SystemParametersInfoW(SPI_GETWORKAREA,0,Some((&mut area as *mut RECT).cast()),SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));}
+    if area.right<=area.left{return;}
+    let Ok(instance)=instance()else{return;};
+    let Ok(win)=(unsafe{CreateWindowExW(WS_EX_TOPMOST|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,PCWSTR(c.as_ptr()),PCWSTR(t.as_ptr()),WS_POPUP|WS_BORDER,
+        area.right-w-16,area.bottom-h-16,w,h,Some(owner),None,Some(instance),None)})else{return;};
+    if let Ok(label)=label(win,message,914,11,true,false){
+        set_rect(label,scale(owner,12),scale(owner,8),w-scale(owner,24),h-scale(owner,18));show(label,true);
+    }
+    unsafe{let _=ShowWindow(win,SW_SHOWNOACTIVATE);SetTimer(Some(owner),99,5000,None);}
+    TOAST.with(|t|t.set(win));
+}
+pub fn request_stop(owner:HWND){
+    CANCEL.with(|c|{if let Some(c)=c.borrow().as_ref(){c.store(true,Ordering::Release);}});
+    toast(owner,"ĐÃ YÊU CẦU DỪNG IN TEM\nNếu lệnh đã gửi, kiểm tra WMS/máy in; không tự in lại.");
+}
+fn brush(rgb:u32)->HBRUSH{BRUSHES.with(|b|*b.borrow_mut().entry(rgb).or_insert_with(||unsafe{CreateSolidBrush(color(rgb))}))}
 fn background()->HBRUSH{BG.with(|b|{if b.get().0.is_null(){b.set(unsafe{CreateSolidBrush(color(COLOR_BG))});}b.get()})}
 pub fn initialize()->Result<()>{
     unsafe{
@@ -147,6 +174,20 @@ pub fn ask(owner:HWND,title:&str,text:&str)->bool{message(owner,title,text,MB_YE
 fn message(owner:HWND,title:&str,text:&str,flags:MESSAGEBOX_STYLE)->MESSAGEBOX_RESULT{
     let t=wide(title);let v=wide(text);unsafe{MessageBoxW(Some(owner),PCWSTR(v.as_ptr()),PCWSTR(t.as_ptr()),flags)}
 }
+pub fn warning_grid(hwnd:HWND){
+    send(hwnd,LVM_SETBKCOLOR,0,color(0xffeeee).0 as isize);
+    send(hwnd,LVM_SETTEXTBKCOLOR,0,color(0xffeeee).0 as isize);
+    send(hwnd,LVM_SETTEXTCOLOR,0,color(0x991b1b).0 as isize);
+}
+pub fn open_profile(owner:HWND)->Option<PathBuf>{
+    let filter=wide("Cấu hình tập kết HY1 (*.json)\0*.json\0");
+    let title=wide("Chọn gather-profile.json từ bản đã được cấp cấu hình");
+    let mut filename=vec![0u16;32768];
+    let mut of=OPENFILENAMEW{lStructSize:std::mem::size_of::<OPENFILENAMEW>() as u32,hwndOwner:owner,lpstrFilter:PCWSTR(filter.as_ptr()),lpstrFile:PWSTR(filename.as_mut_ptr()),nMaxFile:filename.len() as u32,lpstrTitle:PCWSTR(title.as_ptr()),Flags:OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR,..Default::default()};
+    if !unsafe{GetOpenFileNameW(&mut of)}.as_bool(){return None;}
+    let end=filename.iter().position(|n|*n==0).unwrap_or(filename.len());
+    Some(PathBuf::from(String::from_utf16_lossy(&filename[..end])))
+}
 pub fn save_file(owner:HWND,title:&str,name:&str)->Option<PathBuf>{
     let filter=wide("Excel Workbook (*.xlsx)\0*.xlsx\0");let extension=wide("xlsx");let title=wide(title);
     let mut filename=vec![0u16;32768];let n=wide(name);filename[..n.len()].copy_from_slice(&n);
@@ -179,9 +220,9 @@ fn common_proc(_hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->Option<LRESULT>{
         WM_CTLCOLORSTATIC=>{
             let dc=HDC(w.0 as *mut c_void);
             let id=unsafe{GetDlgCtrlID(HWND(l.0 as *mut c_void))};
-            let rgb=match id{910=>0x006931,911|912=>0xa52824,913=>0x146a3e,_=>COLOR_NAVY};
-            unsafe{SetTextColor(dc,color(rgb));SetBkMode(dc,TRANSPARENT);}
-            Some(LRESULT(background().0 as isize))
+            let (fg,bg)=match id{910|913=>(0x064e3b,0xd1fae5),911|912=>(0xffffff,0xb91c1c),915=>(0x991b1b,0xfee2e2),914=>(0x78350f,0xfef3c7),_ => (COLOR_NAVY,COLOR_BG)};
+            unsafe{SetTextColor(dc,color(fg));SetBkColor(dc,color(bg));SetBkMode(dc,OPAQUE);}
+            Some(LRESULT(brush(bg).0 as isize))
         }
         _=>None
     }
@@ -193,15 +234,15 @@ unsafe extern "system" fn main_proc(hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->LRESUL
             let id=(w.0&0xffff) as u16;let code=(w.0>>16)&0xffff;
             if code==0{
                 if BUSY.with(|b|b.get()){
-                    if id==STOP||id==WEB_STOP{request_stop(hwnd);}
+                    if id==STOP||id==WEB_STOP{request_stop(hwnd);}else{dispatch_aux(id);}
                 }else{enqueue(Event::Command(id));}
             }LRESULT(0)
         }
         WM_NOTIFY=>{
-            if l.0!=0&&!BUSY.with(|b|b.get()){
+            if l.0!=0{
                 let n=unsafe{&*(l.0 as *const NMHDR)};
-                if n.idFrom==SKU_GRID as usize&&n.code==NM_DBLCLK{enqueue(Event::Command(302));}
-                if n.idFrom==HISTORY_DATE as usize&&n.code==DTN_DATETIMECHANGE{enqueue(Event::Command(HISTORY_DATE));}
+                if n.idFrom==SKU_GRID as usize&&n.code==NM_DBLCLK{if BUSY.with(|b|b.get()){dispatch_aux(302);}else{enqueue(Event::Command(302));}}
+                if n.idFrom==HISTORY_DATE as usize&&n.code==DTN_DATETIMECHANGE{if BUSY.with(|b|b.get()){dispatch_aux(HISTORY_DATE);}else{enqueue(Event::Command(HISTORY_DATE));}}
             }LRESULT(0)
         }
         WM_SIZE=>{enqueue(Event::Resize);LRESULT(0)}
@@ -212,13 +253,13 @@ unsafe extern "system" fn main_proc(hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->LRESUL
         WM_GETMINMAXINFO=>{
             if l.0!=0{let p=unsafe{&mut *(l.0 as *mut MINMAXINFO)};p.ptMinTrackSize.x=scale(hwnd,1040);p.ptMinTrackSize.y=scale(hwnd,675);}LRESULT(0)
         }
-        WM_TIMER=>{enqueue(Event::Tick(w.0));LRESULT(0)}
+        WM_TIMER=>{if w.0==99{close_toast(hwnd);}else{enqueue(Event::Tick(w.0));}LRESULT(0)}
         WM_APP=>{enqueue(Event::Tick(3));LRESULT(0)}
         WM_CLOSE=>{
             if BUSY.with(|b|b.get()){warn(hwnd,"Đang xử lý","Đang thực hiện nghiệp vụ. Không được đóng ứng dụng giữa thao tác.");}
             else{enqueue(Event::Close);}LRESULT(0)
         }
-        WM_DESTROY=>{unsafe{PostQuitMessage(0);}LRESULT(0)}
+        WM_DESTROY=>{close_toast(hwnd);unsafe{PostQuitMessage(0);}LRESULT(0)}
         _=>unsafe{DefWindowProcW(hwnd,msg,w,l)}
     }
 }
