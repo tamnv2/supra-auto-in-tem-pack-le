@@ -64,7 +64,7 @@
         for (let el=label.parentElement,depth=0;el && depth<4;el=el.parentElement,depth++) {
           const raw=compact(el.innerText || el.textContent);
           if (raw.length>0 && raw.length<=200 &&
-              /trạng thái\s*:/i.test(raw) && norm(raw).includes(expectedStatus) &&
+              /trạng thái\s*:/i.test(raw) && norm(raw)==='trạng thái: '+expectedStatus &&
               !/loại đơn hàng xuất\s*:/i.test(raw))
             return {known:true,valid:true};
         }
@@ -84,12 +84,40 @@
           if (value===gatherStatus)return {known:true,valid:false,gatherEligible:true};
           // A single explicit other status is evidence of not-ready; loose
           // captions or decoration are NOT business-status values.
-          if (/^(?:đang|chưa|chờ|đã|hủy|huỷ|mới)\b/u.test(value) && value.length<=110)
+          if (/^(?:đang|chưa|chờ|đã|hủy|huỷ|mới)(?:\s|$)/u.test(value) && value.length<=110)
             values.push(value);
           if (++steps>=9)break;
         }
         return values.length===1 ? {known:true,valid:false} :
           {known:false,valid:false};
+      };
+      // Match only the explicit order-type label and its own value. Unknown or
+      // conflicting evidence never authorizes a gather, correction or print.
+      const orderTypeEvidence = () => {
+        const label='loại đơn hàng xuất';
+        const tiles=[...document.querySelectorAll('mat-grid-list mat-grid-tile')]
+          .filter(el=>visible(el)&&!el.closest('mat-dialog-container,[role="dialog"]'));
+        const values=[];
+        const accept=v=>{v=norm(v);if(v&&v.length<=65&&!v.includes(':'))values.push(v);};
+        for(let i=0;i<tiles.length;i++){
+          const t=norm(tiles[i].innerText||tiles[i].textContent);
+          if(t===label||t===label+':'){
+            if(i+1<tiles.length)accept(tiles[i+1].innerText||tiles[i+1].textContent);
+          }else if(t.startsWith(label+':'))accept(t.slice(label.length+1));
+        }
+        const walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
+        let node,awaiting=false;
+        while((node=walker.nextNode())){
+          const el=node.parentElement;
+          if(!el||!visible(el)||el.closest('mat-dialog-container,[role="dialog"],script,style'))continue;
+          const t=norm(node.textContent);
+          if(!t)continue;
+          if(awaiting){accept(t);awaiting=false;}
+          if(t===label||t===label+':')awaiting=true;
+          else if(t.startsWith(label+':'))accept(t.slice(label.length+1));
+        }
+        const uniqueValues=[...new Set(values)];
+        return {orderTypeKnown:uniqueValues.length===1,orderTypeEven:uniqueValues.length===1&&uniqueValues[0]==='chẵn'};
       };
       // The SO header contains the verified aggregate: e.g. "24 (unit) / 1 (sku)".
       // Never infer the SKU count from the package table or an unrelated label.
@@ -175,11 +203,12 @@
       const detail = so => {
         if (!pathOk(so)) return {ok:false,reason:'WRONG_PAGE'};
         const evidence = statusEvidence();
+        const orderType=orderTypeEvidence();
         const known = evidence.known;
         const statusValid = evidence.valid;
         const hasTab = tabs().length === 1;
         const sku=skuEvidence();
-        return {ok:true,reason:!known?'STATUS_NOT_LOCATED':!statusValid?'STATUS_NOT_READY':
+        return {ok:true,...orderType,reason:!orderType.orderTypeKnown?'ORDER_TYPE_UNKNOWN':!orderType.orderTypeEven?'ORDER_TYPE_NOT_EVEN':!known?'STATUS_NOT_LOCATED':!statusValid?'STATUS_NOT_READY':
               !hasTab?'PACKAGE_TAB_AMBIGUOUS':'OK',
           statusKnown:known,statusValid,gatherEligible:evidence.gatherEligible===true,statusSource:evidence.source || (known?'LABEL':'UNKNOWN'),tabReady:hasTab,
           tabSelected:selectedTab(),printCount:printButtons().length,
@@ -188,7 +217,7 @@
       };
       const action = (name,so) => {
         const p = detail(so);
-        if (!p.ok || !p.statusValid || !p.tabReady)
+        if (!p.ok || !p.orderTypeEven || !p.statusValid || !p.tabReady)
           return {ok:false,reason:p.reason};
         if (name === 'TAB') {
           if (p.tabSelected) return {ok:true,reason:'ALREADY_ACTIVE'};

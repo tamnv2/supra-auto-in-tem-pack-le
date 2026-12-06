@@ -1,4 +1,4 @@
-# Hỗ trợ nghiệp vụ hàng chẵn — v2.0.5
+# Hỗ trợ nghiệp vụ hàng chẵn — v2.0.6
 
 **Phát triển hệ thống - tamnv2 Pick Pack 1291**
 
@@ -38,3 +38,10 @@ Giao diện 5 tab; lịch sử ngay trong In tem chẵn, tài khoản và xác t
 - Mục Thông tin phần mềm có năm nhóm nội dung minh bạch, phi thương mại, bảo mật, lưu trữ, kết nối và giới hạn, hỗ trợ. Văn bản có thể cuộn và sao chép; không cam kết bảo mật tuyệt đối.
 - Hộp xác nhận loại bỏ các dòng hướng dẫn lặp; bảng SKU cao theo số dòng, tối đa 8 dòng nhìn thấy cùng lúc, cuộn khi nhiều hơn. Vẫn giữ cảnh báo bắt buộc và chặn in nếu số kiện không hợp lệ.
 - Nút X thu xuống khay hệ thống, bấm icon mở lại; chuột phải chọn Mở phần mềm hoặc Thoát. Không đăng xuất khi thu nhỏ; không thoát giữa nghiệp vụ hoặc khi phiên tập kết khởi tạo. Nếu Windows không tạo được biểu tượng khay, thu xuống taskbar và có lệnh Thoát dự phòng ở menu hệ thống. Bản build không thêm dịch vụ nền, không telemetry, giữ dữ liệu cũ.
+
+## v2.0.6
+- Mở lại cửa sổ đang chạy từ lần mở EXE tiếp theo; khóa dữ liệu giữ nguyên, không mở thêm phiên WMS.
+- Chỉ xử lý loại đơn hàng xuất Chẵn, trạng thái Đã lưu trữ hàng sau đóng gói hoặc Đã lấy hàng (tập kết và xác minh trước khi đọc SKU). Chặn loại/trạng thái khác hoặc không xác minh được; kiểm tra lại trước sửa/in.
+- Làm mờ trường tài khoản/xác thực khi đã kích hoạt và có phiên HY1 hợp lệ lưu tại máy; đăng xuất để chỉnh sửa. Giữ các thao tác xác nhận xóa.
+- Rút gọn phần Cài đặt; tiêu đề bảng đậm, giảm vẽ lại control và tránh tải lại bảng khi chỉ chuyển tab. Dữ liệu được cập nhật sau nghiệp vụ, sửa danh sách hoặc đổi ngày lịch sử.
+- Chưa xác minh WMS thật, máy in hoặc benchmark chuyển tab; nghiệm thu thực địa riêng.

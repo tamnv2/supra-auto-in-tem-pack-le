@@ -16,7 +16,7 @@ fn safe_reason(s:&str)->&str{if s.len()<=80&&!s.is_empty()&&s.bytes().all(|b|b.i
 #[derive(Default,Deserialize,Clone,Debug)]
 #[serde(default,rename_all="camelCase")]
 struct PrintPeek{
-    ok:bool,reason:String,status_known:bool,status_valid:bool,gather_eligible:bool,
+    ok:bool,reason:String,order_type_known:bool,order_type_even:bool,status_known:bool,status_valid:bool,gather_eligible:bool,
     tab_ready:bool,tab_selected:bool,print_count:u32,dialog_open:bool,range_valid:bool,full_range:bool,
     sku_known:bool,sku_count:u32,total:u32,begin:u32,finish:u32,finish_raw:String
 }
@@ -152,7 +152,9 @@ fn wait_print<F:Fn(&PrintPeek)->bool>(views:&Views,so:&str,generation:u64,c:&Ato
         if let Some(s)=scan.as_deref_mut(){s.step(views.get(Page::Sku)?,c)?;}
         let seq=v.sequence();
         if let Ok(p)=print_peek(v,so){
-            if p.ok&&pred(&p){
+            if p.ok&&p.order_type_known&&!p.order_type_even{return Err("DỪNG IN TEM · Loại đơn hàng xuất không phải Chẵn.".into());}
+            if p.ok&&p.status_known&&!p.status_valid&&!p.gather_eligible{return Err("DỪNG IN TEM · Trạng thái SO không được phép xử lý.".into());}
+            if p.ok&&p.order_type_even&&pred(&p){
                 if stable.is_some_and(|t|t.elapsed()>=Duration::from_millis(300)){still(views,generation,c)?;return Ok(p);}
                 if stable.is_none(){stable=Some(Instant::now());}
             }else{stable=None;}
@@ -228,15 +230,12 @@ fn run_inner(views:&mut Views,so:&str,generation:u64,c:Arc<AtomicBool>,op:&mut i
         op.status("ĐANG KIỂM TRA SO · Chưa in tem");
         let url=browser::detail(so)?;
         let v=views.ensure(Page::Print)?;v.active(true)?;if !reuse_print{v.navigate(&url)?;}reuse_print=false;
-        let v=views.ensure(Page::Sku)?;v.active(true)?;v.navigate(&url)?;
-        let mut watch=store::read_watch(&root).map_err(storage)?;
-        let mut scan=Scan::new(so,watch.iter().map(|x|x.sku.clone()).collect());
-        let p=wait_print(views,so,generation,&c,Some(&mut scan),"Mở trang chi tiết / đọc trạng thái",30,|p|p.status_known&&p.tab_ready&&p.sku_known)?;
+        // No SKU scan or business mutation before the order-type/status gate.
+        let p=wait_print(views,so,generation,&c,None,"Xác minh Loại đơn hàng xuất và Trạng thái",30,|p|p.status_known&&(p.status_valid||p.gather_eligible))?;
         let gather_pending=sessions.pending(so).map_err(storage)?;
         if p.status_valid&&gather_pending{sessions.confirm_pending(so).map_err(storage)?;}
         if !p.status_valid&&gather_pending{return Err("SO có kết quả tập kết chưa xác minh. Kiểm tra trực tiếp WMS trước khi xử lý lại.".into());}
         if !p.status_valid&&p.gather_eligible&&!gathered{
-            let v=views.get(Page::Sku)?;v.active(false)?;let _=v.suspend_idle();
             op.status("ĐANG TẬP KẾT · Chưa in tem");
             gather_worker(root.clone(),GatherOperation::Order(so.into()),c.clone())?;
             still(views,generation,&c)?;
@@ -246,7 +245,11 @@ fn run_inner(views:&mut Views,so:&str,generation:u64,c:Arc<AtomicBool>,op:&mut i
             sessions.confirm_pending(so).map_err(storage)?;gathered=true;reuse_print=true;continue;
         }
         if !p.status_valid{return Err("SO chưa có trạng thái 'Đã lưu trữ hàng sau đóng gói'.".into());}
+        let p=wait_print(views,so,generation,&c,None,"Kiểm tra dữ liệu SO",25,|p|p.status_valid&&p.tab_ready&&p.sku_known)?;
         if p.sku_count<1{return Err("Không xác minh được Tổng SKU từ WMS.".into());}
+        let v=views.ensure(Page::Sku)?;v.active(true)?;v.navigate(&url)?;
+        let mut watch=store::read_watch(&root).map_err(storage)?;
+        let mut scan=Scan::new(so,watch.iter().map(|x|x.sku.clone()).collect());
         still(views,generation,&c)?;
         perform(views.get(Page::Print)?,"__supraTemChanV1","TAB",so,None)?;
         wait_print(views,so,generation,&c,Some(&mut scan),"Mở THÔNG TIN KIỆN HÀNG",15,|p|p.tab_selected)?;
@@ -291,6 +294,8 @@ fn run_inner(views:&mut Views,so:&str,generation:u64,c:Arc<AtomicBool>,op:&mut i
                         let before=if p.finish_raw.trim().is_empty(){if p.finish>0{p.finish.to_string()}else{"Không đọc được".into()}}else{p.finish_raw.trim().into()};
                         pending=Some((before,q,reason));
                         op.status("ĐANG SỬA KIỆN · Chưa in tem");
+                        let guard=print_peek(views.get(Page::Print)?,so)?;
+                        if !guard.ok||!guard.order_type_even||!guard.status_valid{return Err("DỪNG · Loại đơn hoặc trạng thái SO đã thay đổi; không sửa kiện.".into());}
                         correct(views,so,q,generation,&c,marker)?;
                         break None;
                     }
@@ -301,7 +306,7 @@ fn run_inner(views:&mut Views,so:&str,generation:u64,c:Arc<AtomicBool>,op:&mut i
         let confirmed_at=match confirmed_at{Some(t)=>t,None=>continue};
         still(views,generation,&c)?;
         let readback=print_peek(views.get(Page::Print)?,so)?;
-        if !readback.ok||!readback.status_valid||!readback.sku_known||!readback.dialog_open||!readback.printable()||readback.cartons()!=p.cartons(){
+        if !readback.ok||!readback.order_type_even||!readback.status_valid||!readback.sku_known||!readback.dialog_open||!readback.printable()||readback.cartons()!=p.cartons(){
             return Err("WMS thay đổi sau khi xác nhận; dừng trước lệnh in.".into());
         }
         still(views,generation,&c)?;
