@@ -110,3 +110,16 @@ fn select_inner(v:&View,c:&AtomicBool,ui:&mut impl Operator)->Result<String>{
     action(v,c,"CLOSE",&choice)?;wait(v,c,12,"","Hộp thoại máy in chưa được đóng",|p|!p.printer_dialog)?;
     ui.progress(&format!("Đã xác minh máy in: {choice}"));Ok(choice)
 }
+
+// Reuse verified selectors; never choose a printer or confirm on the user's behalf.
+// 0=initial, 1=account menu requested, 2=printer dialog requested, 3=done.
+pub fn open_setup_step(v:&View,stage:&mut u8)->Result<bool>{
+    let p=peek(v,"")?;
+    if !p.ok{return Ok(false);}
+    if p.printer_dialog&&p.field_ready{*stage=3;return Ok(true);}
+    if p.printer_dialog||p.blocking_dialog_count!=0{return Ok(false);}
+    let c=AtomicBool::new(false);
+    if *stage<2&&p.settings_visible{action(v,&c,"PRINTER_MENU","")?;*stage=2;}
+    else if *stage==0&&p.account_trigger_count==1{action(v,&c,"ACCOUNT_OPEN","")?;*stage=1;}
+    Ok(false)
+}
