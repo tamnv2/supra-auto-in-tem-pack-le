@@ -18,3 +18,6 @@ pub mod session;
 
 #[cfg(windows)]
 pub mod gather;
+
+#[cfg(windows)]
+pub mod browser;
