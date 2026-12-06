@@ -1,27 +1,5 @@
-# Hỗ trợ nghiệp vụ hàng chẵn — 2.0.0 (migration work in progress)
+# Rust even-only agent
 
-Phát triển hệ thống - tamnv2 Pick Pack 1291
+Xem [README chính](../README.md) và [quyết định v2.0.0](../docs/V2.0.0_RUST_EVEN_ONLY.md).
 
-Owner approved 2026-12-06. Baseline v1.8.20, commit ea4fd0028afc38ca90c7a524cb19e8cc9a05a3a3. The existing production C# app is untouched. This directory is a Rust library foundation, NOT an executable, candidate or release.
-
-Implemented for this checkpoint: pure SO/carton gates, SKU pagination completeness, no replay state transitions, compatible local business record serialization/read/append and watch-list in-memory operations, four baseline WMS DOM scripts extracted without recorder, Rust-only Windows core CI. No credential values, private contract, user data or logs added.
-
-Required before release: native Win32 UI including all even-operation dialogs, WebView2 three-view host with shared environment, event-driven DOM coordination and safe idle resource reduction, persistent DPAPI account/session compatibility and private authorized HY1 contract transport, durable pending gather/print/correction guards and multi-process lock, atomic SKU write/cache invalidation, XLSX parity, printer selection/readback, browser profile reset and HKCU autostart, unified new icon/metadata/footer/shortcut, all runtime alerts, remove C# loose operation and recorder from new distribution and CI, Windows GUI/upgrade/security/benchmark tests, real WMS and printer verification. Do not merge or tag v2.0.0 until these gates pass.
-
-No diagnostics recording, telemetry, screenshots, technical log collection/export or automatic updater. Preserve local print history, correction history, SKU watch, explicit account config and protected gathering session. No deletion of legacy local data without authorization. Existing v1.8.20 session rules remain authoritative: no automatic replay, logout only by operator, reject server-invalid session and require deliberate sign-in. Network only for authorized WMS/WebView2 and the existing HY1 gathering API; no cloud services added. The app is free and independent, not official WMS software.
-
-Second checkpoint: added typed XLSX exports for print/correction history, atomic SKU file replacement, and a raw current-user DPAPI wrapper with synthetic roundtrip test. Full session schema binding/transport and C# cross-version fixture test still required. These modules are not yet integrated into a GUI or network client.
-
-Third checkpoint: local HY1/CLIENT account and session models, DPAPI-protected storage, explicit paused state, active-session configuration lock, durable pending marker and exclusive operation file lock. Transport, activation password check, independent server status readback and full cross-version binding fixture remain unimplemented. Binding uses the exact persisted account JSON bytes; forward migration from canonical C# files is intended, rollback with newly saved non-ASCII credentials requires validation. No real credentials or service contract are included.
-
-Fourth checkpoint: HY1 HTTP transport and session orchestration port (external hash-validated profile, TLS, no redirects/retries, bounded responses, strict JSON, paused login, durable gather marker, explicit logout, activation compatibility, synthetic transport tests). Blocking transport must run on a worker and checks cancellation between requests; cancellation during an in-flight request waits for response/timeout. Real profile and WMS access remain external. No credential or service contract added.
-
-Fifth checkpoint: direct WebView2 COM host layer (single shared environment, native HWND controllers, bounded callback waits, origin allowlist, login generation invalidation, startup site-only/full profile clearing, no recorder, DOM wake signals without data collection, idle suspend/low-memory/resume). Still needs native UI host and complete browser workflow orchestration, and Windows runtime verification. The current callback pump only wakes during active operations, not at idle.
-
-Sixth checkpoint: native browser workflow coordinator: concurrent navigation of print/SKU pages, full SKU pagination and matching before confirmation, guarded HY1 gather and WMS readback, native correction sequence with mandatory reason and audit, final print readback/one-shot dispatch, durable local review marker, confirmed-time history, worker for gather calls. UI dialog host, printer coordinator, packaging and runtime field checks are not yet implemented. This source is not a release.
-
-Seventh checkpoint: dynamic WMS printer coordinator, native DOM-hit-tested pointer fallback, full list enumeration, operator choice and persisted printer readback. No coordinates retained. Reinstalls transient DOM wake observer after navigation only while a workflow is active. Native window UI and packaging remain pending.
-
-Eighth checkpoint: native Win32 control/dialog layer, owner-drawn action/navigation buttons, Segoe UI, DPI sizing, list/date/file controls, EXE icon and version resources, and standard-user manifest. Main window business binding and executable entry point still pending. No recorder or runtime telemetry added.
-
-Ninth checkpoint: executable entry point and native even-only application UI, account/session management, SKU and history CRUD/export, carton confirmation and correction dialogs, printer picker, browser tabs, manual review, autostart, profile reset, no recorder/log/updater. Synthetic UI smoke path uses an isolated temporary data directory and no network. Must compile and run CI, fix any errors, validate actual WMS/printing and parity before merge/release. No release yet.
+Build Windows x64: `cargo build --release` trong thư mục này; `cargo test --all-targets`; DOM fixtures `node tests/dom/print.cjs` tương tự correction, SKU, printer. Không thêm bí mật, cấu hình nội bộ hoặc dữ liệu thật vào repo. Phiên bản cũ và tài liệu lịch sử ở tag v1.8.20.

@@ -505,7 +505,8 @@ fn set_auto(on:bool)->Result<()>{
     result.map_err(|_|"Không thể thay đổi tự khởi động. Chính sách công ty có thể giới hạn mục này.".into())
 }
 pub fn run()->Result<()>{
-    let smoke=std::env::args().any(|a|a=="--ui-smoke");
+    let web_smoke=std::env::args().any(|a|a=="--webview-smoke");
+    let smoke=web_smoke||std::env::args().any(|a|a=="--ui-smoke");
     unsafe{CoInitializeEx(None,COINIT_APARTMENTTHREADED).ok().map_err(|_|"Không khởi tạo được COM của Windows.".to_string())?;}
     let result=(||{
         n::initialize()?;
@@ -520,6 +521,16 @@ pub fn run()->Result<()>{
             for p in 0..7{app.page=p;app.layout();if n::window_size(app.hwnd).0==0{return Err("UI_SMOKE_SIZE".into());}}
             if n::get_text(app.h(NAV+EVEN))!="IN TEM CHẴN"||n::get_text(app.h(FOOTER))!=CREDIT{return Err("UI_SMOKE_LABEL".into());}
             let d=n::Modal::new(app.hwnd,"Kiểm tra giao diện",480,200)?;drop(d);
+            if web_smoke{
+                let env=browser::Environment::create(&app.root.join("synthetic-webview"))?;
+                let mut views=Vec::new();
+                for (i,page) in [Page::Print,Page::Correction,Page::Sku].into_iter().enumerate(){
+                    let view=env.open(app.h(WEB_PARENTS[i]),page)?;
+                    view.bounds(640,480)?;view.visible(false)?;view.resume()?;
+                    let _=view.suspend_idle()?;view.resume()?;views.push(view);
+                }
+                views[0].clear_profile(false)?;views[0].clear_profile(true)?;drop(views);drop(env);
+            }
             unsafe{let _=DestroyWindow(app.hwnd);}return Ok(());
         }
         if auto_enabled(){if set_auto(true).is_err(){n::warn(app.hwnd,"Tự khởi động","Không cập nhật được đường dẫn tự khởi động sang phiên bản mới.");}}

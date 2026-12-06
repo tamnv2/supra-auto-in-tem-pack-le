@@ -2,7 +2,7 @@
 #[cfg(windows)]
 fn main(){
     if let Err(e)=supra_even_agent::app::run(){
-        if !std::env::args().any(|a|a=="--ui-smoke"){supra_even_agent::native::warn(windows::Win32::Foundation::HWND::default(),supra_even_agent::PRODUCT_NAME,&e);}
+        if !std::env::args().any(|a|a=="--ui-smoke"||a=="--webview-smoke"){supra_even_agent::native::warn(windows::Win32::Foundation::HWND::default(),supra_even_agent::PRODUCT_NAME,&e);}
         std::process::exit(1);
     }
 }
