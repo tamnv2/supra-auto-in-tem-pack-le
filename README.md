@@ -1,11 +1,11 @@
-# Hỗ trợ nghiệp vụ hàng chẵn — v2.0.8
+# Hỗ trợ nghiệp vụ hàng chẵn — v2.0.9
 
 **Phát triển hệ thống - tamnv2 Pick Pack 1291**
 
 Công cụ Windows x64 portable viết bằng Rust, giao diện Win32 native, WebView2 Runtime của Microsoft. Hoàn toàn phi lợi nhuận, không thu phí, không phải phần mềm WMS chính thức.
 
 ## Sử dụng
-1. Thoát bản cũ trước khi mở bản mới. Giải nén toàn bộ ZIP vào thư mục riêng, chạy `ho-tro-nghiep-vu-hang-chan.exe`. Không cần .NET hoặc quyền admin. Cần Microsoft Edge WebView2 Runtime (Evergreen) trên máy.
+1. Thoát hoàn toàn bản cũ qua khay hệ thống. Tải `ho-tro-nghiep-vu-hang-chan.exe`, ghi đè EXE cũ hoặc đặt ở vị trí mong muốn rồi chạy. Dữ liệu local giữ nguyên khi dùng cùng tài khoản Windows. Mã SHA256 của EXE được công bố trong nội dung release. Không cần .NET hoặc quyền admin. Cần Microsoft Edge WebView2 Runtime (Evergreen) trên máy.
 2. Bản phát hành chính thức đã tích hợp cấu hình HY1 trong EXE; không cần nạp JSON. Tài khoản, xác thực và phiên DPAPI tại máy giữ nguyên. Không chứa mật khẩu, token hay client secret trong EXE.
 3. Mở trang đăng nhập WMS trên trình duyệt tích hợp; giữ phiên SSO còn hiệu lực. Sau đăng nhập, phần mềm tự mở bảng chọn máy in. Người dùng chọn máy in đúng rồi xác nhận SUPRA SẴN SÀNG. Quét SO và Enter. Kiểm tra SKU hoàn tất trước khi hiển thị xác nhận số kiện. Đơn 1 SKU/1 kiện tự in sau khi kiểm tra đầy đủ và không có SKU cảnh báo. Các trường hợp còn lại xác nhận số kiện; SKU cảnh báo luôn yêu cầu kiểm tra. Nếu sửa kiện phải kiểm tra số mới trên WMS.
 4. Tập kết giữ phiên HY1 đã lưu; chỉ chủ động đăng xuất trong Cài đặt → Tài khoản tập kết. Nếu hệ thống thu hồi phiên, phải đăng nhập lại chủ động.
@@ -56,3 +56,8 @@ Giao diện 5 tab; lịch sử ngay trong In tem chẵn, tài khoản và xác t
 - Giao diện Tự động (06:00–18:00 sáng; 18:00–06:00 tối theo giờ máy), Luôn sáng, Luôn tối; lưu cài đặt tại máy. Chỉ đổi màu UI native, không tải lại WMS hoặc dữ liệu nghiệp vụ. WMS và một số điều khiển hệ thống do Windows quản lý có thể giữ màu riêng.
 - Bảng lịch sử và SKU tối dịu: nền xanh than, chữ xám sáng, tiêu đề đậm nền tối, hàng xen nhẹ, bỏ lưới sáng; giữ chọn hàng, cuộn, sửa SKU và cảnh báo nghiệp vụ. Cải thiện nhãn tab thông tin và ô ngày ở trạng thái không nhập.
 - Kiểm thử CI không thay thế nghiệm thu SSO, mở hộp thoại thật, in tem và giao diện trên Windows thực tế.
+
+## v2.0.9
+- Áp dụng cùng bảng màu sáng/tối cho bảng tích chọn SKU ảnh hưởng trong hộp thoại sửa kiện, giữ checkbox và khả năng chọn nhiều dòng. Kiểm thử native chuyển giao diện và giữ trạng thái chọn.
+- Chỉ phát hành một EXE Windows x64 trực tiếp; không ZIP, README, shortcut hoặc Cargo.lock đính kèm. SHA256 vẫn được xác minh trước phát hành và công bố trong ghi chú release.
+- Không đổi thư mục hoặc định dạng dữ liệu, không xóa hồ sơ WMS hay HY1. Thoát bản cũ trước khi ghi đè EXE; phiên còn hiệu lực phụ thuộc hệ thống.
