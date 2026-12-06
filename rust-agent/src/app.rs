@@ -210,7 +210,7 @@ impl App{
         self.busy=on;n::busy(on,c);
         if on{
             let state=Rc::new(Cell::new((self.page,self.web_visible,self.web_page)));self.aux_state=Some(state.clone());
-            let mut aux=Self{hwnd:self.hwnd,controls:self.controls.clone(),page:self.page,web_visible:self.web_visible,web_page:self.web_page,root:self.root.clone(),views:None,ready:None,busy:true,watch:self.watch.clone(),startup:None,redirects:0,last_redirect:Instant::now(),smoke:self.printer_stage:0,printer_started:None,smoke,aux_state:None};
+            let mut aux=Self{hwnd:self.hwnd,controls:self.controls.clone(),page:self.page,web_visible:self.web_visible,web_page:self.web_page,root:self.root.clone(),views:None,ready:None,busy:true,watch:self.watch.clone(),startup:None,redirects:0,last_redirect:Instant::now(),printer_stage:0,printer_started:None,smoke:self.smoke,aux_state:None};
             n::auxiliary(Some(Box::new(move|id|{
                 let result=aux.aux_command(id);
                 state.set((aux.page,aux.web_visible,aux.web_page));
