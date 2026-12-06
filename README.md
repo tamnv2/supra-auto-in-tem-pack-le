@@ -1,4 +1,4 @@
-# Hỗ trợ nghiệp vụ hàng chẵn — v2.0.2
+# Hỗ trợ nghiệp vụ hàng chẵn — v2.0.3
 
 **Phát triển hệ thống - tamnv2 Pick Pack 1291**
 
@@ -8,7 +8,7 @@ Công cụ Windows x64 portable viết bằng Rust, giao diện Win32 native, We
 1. Thoát bản cũ trước khi mở bản mới. Giải nén toàn bộ ZIP vào thư mục riêng, chạy `ho-tro-nghiep-vu-hang-chan.exe`. Không cần .NET hoặc quyền admin. Cần Microsoft Edge WebView2 Runtime (Evergreen) trên máy.
 2. Bản phát hành chính thức đã tích hợp cấu hình HY1 trong EXE; không cần nạp JSON. Tài khoản, xác thực và phiên DPAPI tại máy giữ nguyên. Không chứa mật khẩu, token hay client secret trong EXE.
 3. Đăng nhập WMS trên trình duyệt tích hợp, chọn máy in đúng rồi xác nhận SUPRA SẴN SÀNG. Quét SO và Enter. Kiểm tra SKU hoàn tất trước khi hiển thị xác nhận số kiện. Đơn 1 SKU/1 kiện tự in sau khi kiểm tra đầy đủ và không có SKU cảnh báo. Các trường hợp còn lại xác nhận số kiện; SKU cảnh báo luôn yêu cầu kiểm tra. Nếu sửa kiện phải kiểm tra số mới trên WMS.
-4. Tập kết giữ phiên HY1 đã lưu; chỉ chủ động đăng xuất ở tab Tài khoản tập kết. Nếu hệ thống thu hồi phiên, phải đăng nhập lại chủ động.
+4. Tập kết giữ phiên HY1 đã lưu; chỉ chủ động đăng xuất trong Cài đặt → Tài khoản tập kết. Nếu hệ thống thu hồi phiên, phải đăng nhập lại chủ động.
 5. Dữ liệu giữ tại `%LOCALAPPDATA%\SupraAutoPackLe`: danh sách SKU, lịch sử in tem/sửa kiện, cài đặt và tài khoản/phiên tập kết DPAPI. Không xóa dữ liệu cũ. Sao lưu thư mục khi phần mềm đã đóng trước khi nâng cấp. Không chạy hai phiên bản đồng thời. Nếu quay lại v1.8.20 sau khi thay tài khoản trên v2, chủ động đăng xuất phiên trước.
 6. Không recorder, ghi hình, nhật ký kỹ thuật, gửi telemetry hoặc tự cập nhật. Kết nối chỉ dùng cho WMS/WebView2 và API tập kết được cấp phép. Lịch sử nghiệp vụ và xuất Excel do người dùng chủ động quản lý. Không đưa dữ liệu nội bộ lên GitHub.
 7. Nếu kết quả in/sửa/tập kết chưa chắc chắn, kiểm tra trực tiếp WMS và máy in trước khi mở khóa. Không tự gửi lại lệnh.
@@ -23,3 +23,6 @@ Tab THÔNG TIN PHẦN MỀM ngoài cùng bên phải; tự khởi động và x�
 
 ## v2.0.2
 Cấu hình chỉ HY1, nhúng tại thời điểm build từ biến bảo mật CI `HY1_PROFILE_JSON`. Không đưa JSON gốc lên mã nguồn, không quét thư mục hoặc tạo file cấu hình khi chạy. Bản build kiểm thử không có cấu hình chỉ dùng kiểm thử giả lập; không đóng gói phát hành. Bản chính thức bắt buộc kiểm tra SHA256 và smoke profile không kết nối mạng trước khi phát hành. Nội dung nhúng trong EXE có thể được trích xuất, không phải cơ chế bảo mật bí mật xác thực.
+
+## v2.0.3
+Giao diện 5 tab; lịch sử ngay trong In tem chẵn, tài khoản và xác thực HY1 trong Cài đặt. Bỏ tiêu đề/mô tả SO thừa, footer căn phải, nhãn và ô nhập một dòng căn giữa theo font/DPI. Cảnh báo SKU thống nhất nền, mã SKU đậm chữ trắng trên đỏ. Giữ chức năng xuất Excel, mở thư mục, cơ chế xác nhận và bảo vệ nghiệp vụ. Không thay đổi dữ liệu local, API hoặc cấu hình HY1. CI không thay thế nghiệm thu WMS, máy in và độ khớp giao diện tại máy làm việc.

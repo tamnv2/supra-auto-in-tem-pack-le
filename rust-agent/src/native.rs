@@ -5,7 +5,7 @@ use windows::{core::{PCWSTR,PWSTR},Win32::{
     Foundation::{HWND,HINSTANCE,WPARAM,LPARAM,LRESULT,RECT,COLORREF,SYSTEMTIME},
     Graphics::Gdi::*,
     System::LibraryLoader::GetModuleHandleW,
-    UI::{WindowsAndMessaging::*,Controls::*,Controls::Dialogs::*,HiDpi::GetDpiForWindow,Input::KeyboardAndMouse::{EnableWindow,SetFocus,GetFocus,VK_RETURN,VK_ESCAPE}}
+    UI::{WindowsAndMessaging::*,Controls::*,Controls::Dialogs::*,HiDpi::GetDpiForWindow,Input::KeyboardAndMouse::{EnableWindow,IsWindowEnabled,SetFocus,GetFocus,VK_RETURN,VK_ESCAPE}}
 }};
 pub type Result<T>=std::result::Result<T,String>;
 pub const MAIN_CLASS:&str="SupraEvenAgentMainV2";
@@ -31,6 +31,7 @@ thread_local!{
     static TOAST:Cell<HWND>=const{Cell::new(HWND(std::ptr::null_mut()))};
     static BRUSHES:RefCell<HashMap<u32,HBRUSH>>=RefCell::new(HashMap::new());
     static BG:Cell<HBRUSH>=const{Cell::new(HBRUSH(std::ptr::null_mut()))};
+    static EDIT_FRAMES:RefCell<HashMap<usize,HWND>>=RefCell::new(HashMap::new());
 }
 fn enqueue(event:Event){EVENTS.with(|q|q.borrow_mut().push_back(event));}
 pub fn event()->Option<Event>{EVENTS.with(|q|q.borrow_mut().pop_front())}
@@ -88,33 +89,60 @@ pub fn main_window(title:&str)->Result<HWND>{
 }
 pub fn window_size(hwnd:HWND)->(i32,i32){let mut r=RECT::default();unsafe{let _=GetClientRect(hwnd,&mut r);}(r.right.max(0),r.bottom.max(0))}
 pub fn scale(hwnd:HWND,n:i32)->i32{let dpi=unsafe{GetDpiForWindow(hwnd)}.max(96);((n as i64*dpi as i64+48)/96) as i32}
-pub fn set_rect(hwnd:HWND,x:i32,y:i32,w:i32,h:i32){unsafe{let _=MoveWindow(hwnd,x,y,w.max(1),h.max(1),true);}}
-pub fn show(hwnd:HWND,on:bool){unsafe{let _=ShowWindow(hwnd,if on{SW_SHOW}else{SW_HIDE});}}
-pub fn enable(hwnd:HWND,on:bool){unsafe{let _=EnableWindow(hwnd,on);}}
+// Native single-line EDIT does not expose a vertical-alignment style.
+// Keep a real EDIT (including password, selection and scanner behavior) inside a centered sibling frame.
+fn edit_frame(hwnd:HWND)->Option<HWND>{EDIT_FRAMES.with(|m|m.borrow().get(&(hwnd.0 as usize)).copied())}
+fn edit_line_height(hwnd:HWND)->i32{
+    unsafe{
+        let dc=GetDC(Some(hwnd));if dc.0.is_null(){return scale(hwnd,22);}
+        let f=send(hwnd,WM_GETFONT,0,0);
+        let old=SelectObject(dc,HGDIOBJ(f as *mut c_void));
+        let mut tm=TEXTMETRICW::default();
+        let height=if GetTextMetricsW(dc,&mut tm).as_bool(){tm.tmHeight+scale(hwnd,2)}else{scale(hwnd,22)};
+        if !old.0.is_null(){let _=SelectObject(dc,old);}let _=ReleaseDC(Some(hwnd),dc);height
+    }
+}
+pub fn set_rect(hwnd:HWND,x:i32,y:i32,w:i32,h:i32){
+    unsafe{
+        if let Some(frame)=edit_frame(hwnd){
+            let _=MoveWindow(frame,x,y,w.max(1),h.max(1),true);
+            let side=scale(hwnd,8);let line=edit_line_height(hwnd).min(h.max(1));
+            let _=SetWindowPos(hwnd,Some(HWND_TOP),x+side,y+(h-line)/2,(w-2*side).max(1),line,SWP_NOACTIVATE);
+        }else{let _=MoveWindow(hwnd,x,y,w.max(1),h.max(1),true);}
+    }
+}
+pub fn edit_is_centered(hwnd:HWND)->bool{
+    let Some(frame)=edit_frame(hwnd)else{return false;};
+    let(mut a,mut b)=(RECT::default(),RECT::default());
+    unsafe{let _=GetWindowRect(frame,&mut a);let _=GetWindowRect(hwnd,&mut b);}
+    (a.top+a.bottom-b.top-b.bottom).abs()<=2&&b.top>=a.top&&b.bottom<=a.bottom
+}
+pub fn visible(hwnd:HWND)->bool{unsafe{IsWindowVisible(hwnd).as_bool()}}
+pub fn show(hwnd:HWND,on:bool){unsafe{if let Some(frame)=edit_frame(hwnd){let _=ShowWindow(frame,if on{SW_SHOW}else{SW_HIDE});}let _=ShowWindow(hwnd,if on{SW_SHOW}else{SW_HIDE});}}
+pub fn enable(hwnd:HWND,on:bool){unsafe{if let Some(frame)=edit_frame(hwnd){let _=EnableWindow(frame,on);invalidate(frame);}let _=EnableWindow(hwnd,on);}}
 pub fn focus(hwnd:HWND){unsafe{let _=SetFocus(Some(hwnd));}}
 pub fn invalidate(hwnd:HWND){unsafe{let _=InvalidateRect(Some(hwnd),None,true);}}
-pub fn set_text(hwnd:HWND,text:&str){let w=wide(text);unsafe{let _=SetWindowTextW(hwnd,PCWSTR(w.as_ptr()));}}
+pub fn set_text(hwnd:HWND,text:&str){let w=wide(text);unsafe{let _=SetWindowTextW(hwnd,PCWSTR(w.as_ptr()));}invalidate(hwnd);}
 pub fn get_text(hwnd:HWND)->String{unsafe{let n=GetWindowTextLengthW(hwnd).max(0) as usize;let mut w=vec![0;n+1];let got=GetWindowTextW(hwnd,&mut w).max(0) as usize;String::from_utf16_lossy(&w[..got])}}
 pub fn send(hwnd:HWND,msg:u32,w:usize,l:isize)->isize{unsafe{SendMessageW(hwnd,msg,Some(WPARAM(w)),Some(LPARAM(l))).0}}
-pub fn font(hwnd:HWND,pt:i32,bold:bool){
-    let dpi=unsafe{GetDpiForWindow(hwnd)}.max(96);
-    let f=FONTS.with(|cache|{
+fn font_handle(dpi:u32,pt:i32,bold:bool)->HFONT{
+    FONTS.with(|cache|{
         let mut cache=cache.borrow_mut();*cache.entry((dpi,pt,bold)).or_insert_with(||{
             let face=wide("Segoe UI");
             unsafe{CreateFontW(-((pt as i64*dpi as i64+36)/72) as i32,0,0,0,if bold{700}else{400},0,0,0,
               DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,
               DEFAULT_PITCH.0 as u32|FF_DONTCARE.0 as u32,PCWSTR(face.as_ptr()))}
         })
-    });
-    send(hwnd,WM_SETFONT,f.0 as usize,1);
+    })
 }
+pub fn font(hwnd:HWND,pt:i32,bold:bool){let f=font_handle(unsafe{GetDpiForWindow(hwnd)}.max(96),pt,bold);send(hwnd,WM_SETFONT,f.0 as usize,1);}
 pub fn child(parent:HWND,class:&str,text:&str,id:u16,style:WINDOW_STYLE,ex:WINDOW_EX_STYLE,pt:i32,bold:bool)->Result<HWND>{
     let c=wide(class);let t=wide(text);
     let hwnd=unsafe{CreateWindowExW(ex,PCWSTR(c.as_ptr()),PCWSTR(t.as_ptr()),WS_CHILD|style,0,0,1,1,Some(parent),Some(HMENU(id as usize as *mut c_void)),Some(instance()?),None).map_err(failure)?};
     font(hwnd,pt,bold);Ok(hwnd)
 }
 pub fn label(parent:HWND,text:&str,id:u16,pt:i32,bold:bool,center:bool)->Result<HWND>{
-    child(parent,"STATIC",text,id,WINDOW_STYLE(if center{1}else{0}),WINDOW_EX_STYLE(0),pt,bold)
+    child(parent,"STATIC",text,id,WINDOW_STYLE(0x000d|if center{0x0200}else{0}),WINDOW_EX_STYLE(0),pt,bold)
 }
 pub fn button(parent:HWND,text:&str,id:u16)->Result<HWND>{
     child(parent,"BUTTON",text,id,WS_TABSTOP|WINDOW_STYLE(BS_OWNERDRAW as u32),WINDOW_EX_STYLE(0),10,true)
@@ -125,7 +153,10 @@ pub fn checkbox(parent:HWND,text:&str,id:u16)->Result<HWND>{
 pub fn checked(hwnd:HWND)->bool{send(hwnd,BM_GETCHECK,0,0)==BST_CHECKED.0 as isize}
 pub fn set_checked(hwnd:HWND,yes:bool){send(hwnd,BM_SETCHECK,if yes{BST_CHECKED.0 as usize}else{BST_UNCHECKED.0 as usize},0);}
 pub fn edit(parent:HWND,text:&str,id:u16,pt:i32,extra:u32,max:usize)->Result<HWND>{
-    let h=child(parent,"EDIT",text,id,WS_TABSTOP|WINDOW_STYLE(if extra & ES_MULTILINE as u32 != 0 {extra}else{ES_AUTOHSCROLL as u32|extra}),WS_EX_CLIENTEDGE,pt,pt>16)?;
+    let multi=extra & ES_MULTILINE as u32 != 0;
+    let frame=if multi{None}else{Some(child(parent,"STATIC","",id+2000,WS_CLIPSIBLINGS|WINDOW_STYLE(0x0100),WS_EX_CLIENTEDGE,pt,false)?)};
+    let h=child(parent,"EDIT",text,id,WS_TABSTOP|WINDOW_STYLE(if multi{extra}else{ES_AUTOHSCROLL as u32|extra}),if multi{WS_EX_CLIENTEDGE}else{WINDOW_EX_STYLE(0)},pt,pt>16)?;
+    if let Some(frame)=frame{EDIT_FRAMES.with(|m|{m.borrow_mut().insert(h.0 as usize,frame);});}
     if max>0{send(h,EM_SETLIMITTEXT,max,0);}Ok(h)
 }
 pub fn browser_parent(parent:HWND,id:u16)->Result<HWND>{child(parent,"STATIC","",id,WS_CLIPCHILDREN|WS_CLIPSIBLINGS,WINDOW_EX_STYLE(0),10,false)}
@@ -175,9 +206,13 @@ fn message(owner:HWND,title:&str,text:&str,flags:MESSAGEBOX_STYLE)->MESSAGEBOX_R
     let t=wide(title);let v=wide(text);unsafe{MessageBoxW(Some(owner),PCWSTR(v.as_ptr()),PCWSTR(t.as_ptr()),flags)}
 }
 pub fn warning_grid(hwnd:HWND){
-    send(hwnd,LVM_SETBKCOLOR,0,color(0xffeeee).0 as isize);
-    send(hwnd,LVM_SETTEXTBKCOLOR,0,color(0xffeeee).0 as isize);
+    // Hide the system header; the app paints a matching pink header separately.
+    unsafe{let style=GetWindowLongW(hwnd,GWL_STYLE);SetWindowLongW(hwnd,GWL_STYLE,style|0x4000);let ex=GetWindowLongW(hwnd,GWL_EXSTYLE);SetWindowLongW(hwnd,GWL_EXSTYLE,ex & !0x0200);let _=SetWindowPos(hwnd,None,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED);}
+    send(hwnd,LVM_SETEXTENDEDLISTVIEWSTYLE,0,0);
+    send(hwnd,LVM_SETBKCOLOR,0,color(0xfee2e2).0 as isize);
+    send(hwnd,LVM_SETTEXTBKCOLOR,0,color(0xfee2e2).0 as isize);
     send(hwnd,LVM_SETTEXTCOLOR,0,color(0x991b1b).0 as isize);
+    font(hwnd,13,false);
 }
 pub fn save_file(owner:HWND,title:&str,name:&str)->Option<PathBuf>{
     let filter=wide("Excel Workbook (*.xlsx)\0*.xlsx\0");let extension=wide("xlsx");let title=wide(title);
@@ -187,12 +222,78 @@ pub fn save_file(owner:HWND,title:&str,name:&str)->Option<PathBuf>{
     let end=filename.iter().position(|n|*n==0).unwrap_or(filename.len());
     Some(PathBuf::from(String::from_utf16_lossy(&filename[..end])))
 }
+fn label_colors(id:u16,text:&str)->(u32,u32){
+    match id{
+        910|913=>(0x064e3b,0xd1fae5),
+        911|912=>(0xffffff,0xb91c1c),
+        915|916..=921=>(0x991b1b,0xfee2e2),
+        914=>(0x78350f,0xfef3c7),
+        1060=>(0xffffff,COLOR_BLUE),
+        1035|1045 if text.starts_with("Đã")||text.starts_with("Máy đã")=>(0x064e3b,0xd1fae5),
+        1003 if text.starts_with("CẢNH BÁO")||text.starts_with("LỖI")=>(0xffffff,0xb91c1c),
+        1003 if text.starts_with("ĐANG")||text.starts_with("THIẾT LẬP")=>(0x1e40af,0xe7f0ff),
+        1003 if text.starts_with("ĐÃ DỪNG")||text.starts_with("ĐÃ THOÁT")=>(0x92400e,0xfef3c7),
+        1003 if text.starts_with("SẴN SÀNG")||text.starts_with("SUPRA SẴN SÀNG")||text.starts_with("HOÀN TẤT")=>(0x176039,0xe1f3e8),
+        1003=>(COLOR_GRAY,0xe7edf5),
+        190=>(COLOR_GRAY,COLOR_BG),
+        _=>(COLOR_NAVY,COLOR_BG)
+    }
+}
+fn draw_label(d:&DRAWITEMSTRUCT,id:u16){
+    let text=get_text(d.hwndItem);let (fg,bg)=label_colors(id,&text);
+    unsafe{
+        FillRect(d.hDC,&d.rcItem,brush(bg));
+        SetBkMode(d.hDC,TRANSPARENT);SetTextColor(d.hDC,color(fg));
+        let f=send(d.hwndItem,WM_GETFONT,0,0);let prev=SelectObject(d.hDC,HGDIOBJ(f as *mut c_void));
+        let style=GetWindowLongW(d.hwndItem,GWL_STYLE);
+        let align=if id==190{DT_RIGHT}else if style&0x0200!=0{DT_CENTER}else{DT_LEFT};
+        let mut rect=d.rcItem;let pad=scale(d.hwndItem,if matches!(id,1003|1060){10}else{2});rect.left+=pad;rect.right-=pad;
+        let mut buf=wide(&text);
+        if !text.contains('\n')&&!matches!(id,1003|1011..=1016|1021|1033|1043|1046|1062|931|914){
+            DrawTextW(d.hDC,&mut buf,&mut rect,align|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
+        }else{
+            let mut measured=rect;DrawTextW(d.hDC,&mut buf,&mut measured,DT_CALCRECT|DT_WORDBREAK|DT_NOPREFIX);
+            let height=(measured.bottom-measured.top).max(0);rect.top+=(rect.bottom-rect.top-height).max(0)/2;
+            DrawTextW(d.hDC,&mut buf,&mut rect,align|DT_WORDBREAK|DT_NOPREFIX);
+        }
+        if !prev.0.is_null(){let _=SelectObject(d.hDC,prev);}
+    }
+}
 fn common_proc(_hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->Option<LRESULT>{
     match msg{
+        WM_COMMAND if (2000..3000).contains(&((w.0&0xffff) as u16)) && ((w.0>>16)&0xffff)==0=>{
+            let edit=EDIT_FRAMES.with(|m|m.borrow().iter().find(|(_,frame)|frame.0 as isize==l.0).map(|(h,_)|HWND(*h as *mut c_void)));
+            if let Some(edit)=edit{if unsafe{IsWindowEnabled(edit)}.as_bool(){focus(edit);}return Some(LRESULT(0));}
+            None
+        }
+        WM_NOTIFY if l.0!=0=>{
+            let header=unsafe{&*(l.0 as *const NMHDR)};
+            if header.idFrom!=932||header.code!=NM_CUSTOMDRAW{return None;}
+            let cd=unsafe{&mut *(l.0 as *mut NMLVCUSTOMDRAW)};
+            match cd.nmcd.dwDrawStage{
+                1=>Some(LRESULT(0x20)),
+                0x00010001=>Some(LRESULT(0x20)),
+                0x00030001=>{
+                    if cd.iSubItem==0{
+                        cd.clrText=color(0xffffff);cd.clrTextBk=color(0xb91c1c);
+                        let f=font_handle(unsafe{GetDpiForWindow(header.hwndFrom)}.max(96),13,true);
+                        unsafe{let _=SelectObject(cd.nmcd.hdc,HGDIOBJ(f.0));}
+                        Some(LRESULT(2))
+                    }else{
+                        cd.clrText=color(0x991b1b);cd.clrTextBk=color(0xfee2e2);
+                        let f=font_handle(unsafe{GetDpiForWindow(header.hwndFrom)}.max(96),13,false);
+                        unsafe{let _=SelectObject(cd.nmcd.hdc,HGDIOBJ(f.0));}
+                        Some(LRESULT(2))
+                    }
+                }
+                _=>Some(LRESULT(0))
+            }
+        }
         WM_DRAWITEM=>{
             if l.0==0{return Some(LRESULT(0));}
             let d=unsafe{&*(l.0 as *const DRAWITEMSTRUCT)};
             let id=d.CtlID as u16;
+            if id==190||id>=1000||(910..999).contains(&id){draw_label(d,id);return Some(LRESULT(1));}
             let disabled=(d.itemState.0&ODS_DISABLED.0)!=0;
             let nav=(NAV_BASE..NAV_BASE+7).contains(&id);
             let chosen=ACTIVE_NAV.with(|x|x.get()==id);
@@ -211,7 +312,8 @@ fn common_proc(_hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->Option<LRESULT>{
         WM_CTLCOLORSTATIC=>{
             let dc=HDC(w.0 as *mut c_void);
             let id=unsafe{GetDlgCtrlID(HWND(l.0 as *mut c_void))};
-            let (fg,bg)=match id{910|913=>(0x064e3b,0xd1fae5),911|912=>(0xffffff,0xb91c1c),915=>(0x991b1b,0xfee2e2),914=>(0x78350f,0xfef3c7),_ => (COLOR_NAVY,COLOR_BG)};
+            let hwnd=HWND(l.0 as *mut c_void);
+            let (fg,bg)=if (2000..3000).contains(&id)||edit_frame(hwnd).is_some(){(COLOR_NAVY,if unsafe{IsWindowEnabled(hwnd)}.as_bool(){0xffffff}else{0xe7edf5})}else{label_colors(id as u16,&get_text(hwnd))};
             unsafe{SetTextColor(dc,color(fg));SetBkColor(dc,color(bg));SetBkMode(dc,OPAQUE);}
             Some(LRESULT(brush(bg).0 as isize))
         }
@@ -296,4 +398,4 @@ impl Modal{
         }
     }
 }
-impl Drop for Modal{fn drop(&mut self){unsafe{let _=DestroyWindow(self.hwnd);}enable(self.owner,true);unsafe{let _=SetForegroundWindow(self.owner);}}}
+impl Drop for Modal{fn drop(&mut self){EDIT_FRAMES.with(|m|{let mut m=m.borrow_mut();for h in &self.children{m.remove(&(h.0 as usize));}});unsafe{let _=DestroyWindow(self.hwnd);}enable(self.owner,true);unsafe{let _=SetForegroundWindow(self.owner);}}}
