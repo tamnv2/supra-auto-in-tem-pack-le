@@ -132,6 +132,14 @@ mod win{
     }
     fn wide(p:&Path)->Vec<u16>{p.as_os_str().encode_wide().chain(Some(0)).collect()}
     pub fn low_priority(){unsafe{let _=SetThreadPriority(GetCurrentThread(),0x10000);}}
+    pub struct BrowserProcess(*mut c_void);
+    #[link(name="kernel32")]extern "system"{fn OpenProcess(access:u32,inherit:i32,pid:u32)->*mut c_void;fn WaitForSingleObject(h:*mut c_void,ms:u32)->u32;}
+    impl BrowserProcess{
+        pub fn open(pid:u32)->io::Result<Self>{let h=unsafe{OpenProcess(0x00100000,0,pid)};if h.is_null(){return Err(io::Error::last_os_error());}Ok(Self(h))}
+        pub fn exited(&self)->io::Result<bool>{match unsafe{WaitForSingleObject(self.0,0)}{0=>Ok(true),258=>Ok(false),_=>Err(io::Error::last_os_error())}}
+    }
+    impl Drop for BrowserProcess{fn drop(&mut self){unsafe{CloseHandle(self.0);}}}
+
     pub fn free(p:&Path)->io::Result<u64>{let mut available=0;unsafe{if GetDiskFreeSpaceExW(wide(p).as_ptr(),&mut available,std::ptr::null_mut(),std::ptr::null_mut())==0{return Err(io::Error::last_os_error());}}Ok(available)}
     pub fn local_ntfs(p:&Path)->io::Result<()>{
         let mut volume=[0u16;32768];let mut name=[0u16;32];
@@ -159,7 +167,7 @@ mod win{
         }
     }
 }
-#[cfg(windows)]pub use win::{free,low_priority};
+#[cfg(windows)]pub use win::{free,low_priority,BrowserProcess};
 #[cfg(not(windows))]pub fn low_priority(){}
 #[cfg(windows)]fn private_dir(p:&Path)->io::Result<()>{win::private_dir(p)}
 #[cfg(not(windows))]fn private_dir(p:&Path)->io::Result<()>{fs::create_dir(p)}
@@ -170,6 +178,7 @@ fn unique_sibling(parent:&Path,prefix:&str)->io::Result<PathBuf>{
 }
 fn dest_path(target:&Path)->io::Result<PathBuf>{
     if !target.is_absolute(){return Err(err("Chọn đường dẫn tuyệt đối."));}
+    if target.components().any(|c|matches!(c,std::path::Component::ParentDir|std::path::Component::CurDir)){return Err(err("Đường dẫn không được chứa dấu . hoặc ..."));}
     let parent=target.parent().ok_or_else(||err("Không dùng thư mục gốc của ổ đĩa."))?;
     let name=target.file_name().ok_or_else(||err("Tên thư mục đích không hợp lệ."))?;
     let base=safe_existing_path(parent)?;
@@ -198,17 +207,22 @@ pub fn relocate(source:&Path,target:&Path,loc:&Location,config:&Path)->io::Resul
         let copied=manifest(&staging)?;
         if copied.iter().map(|e|(&e.relative,e.dir,e.len)).ne(list.iter().map(|e|(&e.relative,e.dir,e.len))){return Err(err("Số lượng hoặc kích thước file không khớp."));}
         let mut next=loc.clone();
+        let mut previous=None;
         if target.exists(){
             // Only a known retained backup may be archived. Never delete or merge it.
             if !loc.backups.iter().any(|p|normalized(p)==normalized(&target)){return Err(err("Thư mục đích đã xuất hiện trong lúc sao chép."));}
             let archived=unique_sibling(parent,"SupraAutoPackLe-backup")?;
             #[cfg(windows)]{let mut o=OpenOptions::new();o.create(true).truncate(false).write(true).share_mode(0);let l=o.open(target.join("even-agent-v2.lock"))?;drop(l);}
             fs::rename(&target,&archived)?;
-            next.backups.retain(|p|normalized(p)!=normalized(&target));next.backups.push(archived);
+            next.backups.retain(|p|normalized(p)!=normalized(&target));next.backups.push(archived.clone());previous=Some(archived);
         }
-        fs::rename(&staging,&target)?;
+        if let Err(e)=fs::rename(&staging,&target){if let Some(p)=previous.as_ref(){let _=fs::rename(p,&target);}return Err(e);}
         next.root=target.clone();next.backups.retain(|p|normalized(p)!=normalized(&source));next.backups.push(source.clone());
-        write_json(config,&next)?;
+        if let Err(e)=write_json(config,&next){
+            // Keep the old pointer authoritative and restore prior target if possible.
+            if fs::rename(&target,&staging).is_ok(){if let Some(p)=previous.as_ref(){let _=fs::rename(p,&target);}}
+            return Err(e);
+        }
         Ok(next)
     })();
     if result.is_err(){// Only remove our own incomplete staging copy; never source or prior backup.
