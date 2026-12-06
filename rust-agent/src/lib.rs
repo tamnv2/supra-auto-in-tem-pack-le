@@ -27,3 +27,6 @@ pub mod engine;
 
 #[cfg(windows)]
 pub mod printer;
+
+#[cfg(windows)]
+pub mod native;
