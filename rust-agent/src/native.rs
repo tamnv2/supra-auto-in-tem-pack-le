@@ -75,7 +75,7 @@ pub fn font(hwnd:HWND,pt:i32,bold:bool){
         let mut cache=cache.borrow_mut();*cache.entry((dpi,pt,bold)).or_insert_with(||{
             let face=wide("Segoe UI");
             unsafe{CreateFontW(-((pt as i64*dpi as i64+36)/72) as i32,0,0,0,if bold{700}else{400},0,0,0,
-              DEFAULT_CHARSET.0 as u32,OUT_DEFAULT_PRECIS.0 as u32,CLIP_DEFAULT_PRECIS.0 as u32,CLEARTYPE_QUALITY.0 as u32,
+              DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,
               DEFAULT_PITCH.0 as u32|FF_DONTCARE.0 as u32,PCWSTR(face.as_ptr()))}
         })
     });
@@ -87,7 +87,7 @@ pub fn child(parent:HWND,class:&str,text:&str,id:u16,style:WINDOW_STYLE,ex:WINDO
     font(hwnd,pt,bold);Ok(hwnd)
 }
 pub fn label(parent:HWND,text:&str,id:u16,pt:i32,bold:bool,center:bool)->Result<HWND>{
-    child(parent,"STATIC",text,id,WINDOW_STYLE(if center{SS_CENTER as u32}else{SS_LEFT as u32}),WINDOW_EX_STYLE(0),pt,bold)
+    child(parent,"STATIC",text,id,WINDOW_STYLE(if center{1}else{0}),WINDOW_EX_STYLE(0),pt,bold)
 }
 pub fn button(parent:HWND,text:&str,id:u16)->Result<HWND>{
     child(parent,"BUTTON",text,id,WS_TABSTOP|WINDOW_STYLE(BS_OWNERDRAW as u32),WINDOW_EX_STYLE(0),10,true)
@@ -112,15 +112,15 @@ pub fn combo(parent:HWND,id:u16,items:&[&str])->Result<HWND>{
 }
 pub fn combo_selected(hwnd:HWND)->usize{send(hwnd,CB_GETCURSEL,0,0).max(0) as usize}
 pub fn date(parent:HWND,id:u16)->Result<HWND>{
-    let h=child(parent,"SysDateTimePick32","",id,WS_TABSTOP|WINDOW_STYLE(DTS_SHORTDATEFORMAT.0),WINDOW_EX_STYLE(0),11,false)?;
+    let h=child(parent,"SysDateTimePick32","",id,WS_TABSTOP|WINDOW_STYLE(DTS_SHORTDATEFORMAT),WINDOW_EX_STYLE(0),11,false)?;
     let format=wide("dd/MM/yyyy");send(h,DTM_SETFORMATW,0,format.as_ptr() as isize);set_date(h,Local::now().date_naive());Ok(h)
 }
 pub fn get_date(h:HWND)->Result<NaiveDate>{
     let mut time=SYSTEMTIME::default();let r=send(h,DTM_GETSYSTEMTIME,0,&mut time as *mut _ as isize);
-    if r!=GDT_VALID as isize{return Err("Ngày không hợp lệ.".into());}
+    if r!=GDT_VALID.0 as isize{return Err("Ngày không hợp lệ.".into());}
     NaiveDate::from_ymd_opt(time.wYear as i32,time.wMonth as u32,time.wDay as u32).ok_or_else(||"Ngày không hợp lệ.".into())
 }
-pub fn set_date(h:HWND,d:NaiveDate){let t=SYSTEMTIME{wYear:d.year() as u16,wMonth:d.month() as u16,wDay:d.day() as u16,..Default::default()};send(h,DTM_SETSYSTEMTIME,GDT_VALID as usize,&t as *const _ as isize);}
+pub fn set_date(h:HWND,d:NaiveDate){let t=SYSTEMTIME{wYear:d.year() as u16,wMonth:d.month() as u16,wDay:d.day() as u16,..Default::default()};send(h,DTM_SETSYSTEMTIME,GDT_VALID.0 as usize,&t as *const _ as isize);}
 pub fn grid(parent:HWND,id:u16,headers:&[(&str,i32)])->Result<HWND>{
     let h=child(parent,"SysListView32","",id,WS_TABSTOP|WS_HSCROLL|WS_VSCROLL|WINDOW_STYLE(LVS_REPORT as u32|LVS_SINGLESEL as u32|LVS_SHOWSELALWAYS as u32),WS_EX_CLIENTEDGE,10,false)?;
     send(h,LVM_SETEXTENDEDLISTVIEWSTYLE,0,(LVS_EX_FULLROWSELECT|LVS_EX_GRIDLINES) as isize);
@@ -155,7 +155,7 @@ pub fn save_file(owner:HWND,title:&str,name:&str)->Option<PathBuf>{
     let end=filename.iter().position(|n|*n==0).unwrap_or(filename.len());
     Some(PathBuf::from(String::from_utf16_lossy(&filename[..end])))
 }
-fn common_proc(hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->Option<LRESULT>{
+fn common_proc(_hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->Option<LRESULT>{
     match msg{
         WM_DRAWITEM=>{
             if l.0==0{return Some(LRESULT(0));}

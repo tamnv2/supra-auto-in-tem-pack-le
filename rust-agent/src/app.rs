@@ -1,8 +1,8 @@
 //! Native application binding. Even operation only. No recorder, logs or online updater.
-use crate::{native as n,browser::{self,Page},engine::{self,Views,Confirmation,Decision,CorrectionDecision,ReviewMarker},printer,store::{self,WatchItem,BusinessStore},session::{Sessions,Slot,Account},gather::Gather,excel,workflow,PRODUCT_NAME,CREDIT,ABOUT};
+use crate::{native as n,browser::{self,Page},engine::{self,Views,Confirmation,Decision,CorrectionDecision,ReviewMarker},printer,store::{self,WatchItem,BusinessStore},session::{Sessions,Slot,Account},gather::Gather,excel,workflow,PRODUCT_NAME,CREDIT};
 use chrono::{Local,NaiveDate,SecondsFormat};
 use std::{collections::HashMap,fs,path::{Path,PathBuf},os::windows::fs::OpenOptionsExt,sync::{Arc,atomic::AtomicBool,mpsc},thread,time::{Instant,Duration}};
-use windows::Win32::{Foundation::{HWND,WPARAM,LPARAM,RECT},System::Com::{CoInitializeEx,CoUninitialize,COINIT_APARTMENTTHREADED},UI::{WindowsAndMessaging::*,Input::KeyboardAndMouse::VK_RETURN}};
+use windows::Win32::{Foundation::{HWND,WPARAM,LPARAM},System::Com::{CoInitializeEx,CoUninitialize,COINIT_APARTMENTTHREADED},UI::{WindowsAndMessaging::*,Input::KeyboardAndMouse::VK_RETURN}};
 use zeroize::Zeroizing;
 type Result<T>=std::result::Result<T,String>;
 fn safe(_:impl std::fmt::Display)->String{"Không đọc hoặc ghi được dữ liệu trên máy. Kiểm tra quyền ghi và dung lượng ổ đĩa.".into()}
@@ -62,7 +62,7 @@ impl App{
         self.l(Some(INFO),INFO_PRIVACY,"BẢO MẬT VÀ QUYỀN RIÊNG TƯ\nKhông ghi hình, không thu thập nhật ký kỹ thuật, không theo dõi người dùng, không tự gửi dữ liệu về người phát triển.",11,false,false)?;
         self.l(Some(INFO),INFO_RECORDS,"DỮ LIỆU NGHIỆP VỤ\nChỉ lưu lịch sử in tem, sửa kiện, danh sách SKU và cài đặt cần thiết tại máy. Xuất Excel do người dùng chủ động thực hiện.",11,false,false)?;
         self.l(Some(INFO),INFO_SESSION,"KẾT NỐI VÀ TÀI KHOẢN\nWebView2 truy cập WMS và API tập kết HY1 cần mạng. Tài khoản do người dùng cung cấp được mã hóa tại máy; không đọc hoặc xuất mật khẩu trình duyệt.",11,false,false)?;
-        self.l(Some(INFO),INFO_SUPPORT,"HỖ TRỢ\nKhông tự cập nhật hoặc gọi dịch vụ cloud riêng. Sử dụng trong phạm vi doanh nghiệp cho phép. Nếu có bất kỳ vấn đề gì, xin liên hệ ngay người phát triển để xử lý.\n"+CREDIT,11,false,false)?;
+        self.l(Some(INFO),INFO_SUPPORT,&format!("HỖ TRỢ\nKhông tự cập nhật hoặc gọi dịch vụ cloud riêng. Sử dụng trong phạm vi doanh nghiệp cho phép. Nếu có bất kỳ vấn đề gì, xin liên hệ ngay người phát triển để xử lý.\n{CREDIT}"),11,false,false)?;
         self.l(Some(SETTINGS),SETTINGS_TITLE,"CÀI ĐẶT · IN TEM CHẴN",17,true,false)?;
         self.b(Some(SETTINGS),PRINTER,"THỬ LẠI THIẾT LẬP MÁY IN")?;
         self.l(Some(SETTINGS),SETTINGS_NOTE,"Chọn và xác minh máy in từ danh sách WMS. Chỉ thực hiện khi không có lượt in hoặc sửa kiện chưa kết thúc. Có thể xác nhận SUPRA SẴN SÀNG thủ công sau khi tự kiểm tra máy in.",11,false,false)?;
