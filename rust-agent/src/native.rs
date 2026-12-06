@@ -115,7 +115,7 @@ pub fn theme_mode()->u16{THEME_MODE.with(|d|d.get())}
 fn background()->HBRUSH{brush(if dark(){0x151c28}else{COLOR_BG})}
 fn field_palette(on:bool)->(u32,u32){if dark(){if on{(0xe7edf5,0x202b3c)}else{(0x8291a5,0x263140)}}else if on{(COLOR_NAVY,0xffffff)}else{(0x6e7681,0xe7edf5)}}
 fn title_theme(hwnd:HWND){let v=if dark(){1i32}else{0};unsafe{let _=DwmSetWindowAttribute(hwnd,20,&v,4);}}
-fn normal_grid(hwnd:HWND)->bool{matches!(unsafe{GetDlgCtrlID(hwnd)},310|323|937)}
+fn normal_grid(hwnd:HWND)->bool{matches!(unsafe{GetDlgCtrlID(hwnd)},310|323|937|938)}
 fn paint_grid_header(hwnd:HWND,dc:HDC){
     let mut area=RECT::default();unsafe{let _=GetClientRect(hwnd,&mut area);FillRect(dc,&area,brush(GRID_HEADER));SetBkMode(dc,TRANSPARENT);SetTextColor(dc,color(GRID_HEADER_TEXT));}
     let f=font_handle(unsafe{GetDpiForWindow(hwnd)}.max(96),11,true);
@@ -444,6 +444,13 @@ pub fn warning_grid(hwnd:HWND){
     send(hwnd,LVM_SETTEXTCOLOR,0,color(fg).0 as isize);
     font(hwnd,13,false);
 }
+pub fn pick_folder(owner:HWND)->Option<PathBuf>{
+    use windows::Win32::{UI::Shell::{SHBrowseForFolderW,SHGetPathFromIDListW,BROWSEINFOW,BIF_RETURNONLYFSDIRS,BIF_NEWDIALOGSTYLE},System::Com::CoTaskMemFree};
+    let title=wide("Chọn thư mục cha trên ổ đĩa cục bộ");
+    let mut display=[0u16;260];
+    let mut info=BROWSEINFOW{hwndOwner:owner,pszDisplayName:PWSTR(display.as_mut_ptr()),lpszTitle:PCWSTR(title.as_ptr()),ulFlags:BIF_RETURNONLYFSDIRS|BIF_NEWDIALOGSTYLE,..Default::default()};
+    unsafe{let pidl=SHBrowseForFolderW(&mut info);if pidl.is_null(){return None;}let mut path=[0u16;260];let ok=SHGetPathFromIDListW(pidl,&mut path).as_bool();CoTaskMemFree(Some(pidl.cast()));if !ok{return None;}let end=path.iter().position(|&x|x==0).unwrap_or(path.len());Some(PathBuf::from(String::from_utf16_lossy(&path[..end])))}
+}
 pub fn save_file(owner:HWND,title:&str,name:&str)->Option<PathBuf>{
     let filter=wide("Excel Workbook (*.xlsx)\0*.xlsx\0");let extension=wide("xlsx");let title=wide(title);
     let mut filename=vec![0u16;32768];let n=wide(name);filename[..n.len()].copy_from_slice(&n);
@@ -528,7 +535,7 @@ fn action_icon(id:u16,text:&str)->Option<char>{
         202|205|224|OK=>0xe73e,203|225=>0xe71a,
         204|322=>0xe896,221=>0xe749,222|302=>0xe70f,223=>0xe8a9,
         241|273|283|303=>0xe74d,272|282=>0xe74e,274=>0xe72e,275=>0xe8ac,
-        284=>0xe72e,301=>0xe710,321=>0xe8b7,
+        284=>0xe72e,301=>0xe710,321|248|950=>0xe8b7,
         BACK=>if text.contains("SỬA"){0xe70f}else{0xe72b},EXIT=>0xe711,
         _=>return None
     };char::from_u32(code)
@@ -675,7 +682,7 @@ unsafe extern "system" fn modal_proc(hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->LRESU
                 if let (Ok(check),Ok(reason))=(unsafe{GetDlgItem(Some(hwnd),CORRECTION_OTHER as i32)},unsafe{GetDlgItem(Some(hwnd),CORRECTION_REASON as i32)}){let on=checked(check);enable(reason,on);show(reason,on);}
                 return LRESULT(0);
             }
-            if (code==0&&[OK,BACK,EXIT].contains(&id))||(id==MODAL_LIST&&code==LBN_DBLCLK as usize){MODAL_RESULT.with(|r|r.set(if id==MODAL_LIST{OK as i32}else{id as i32}));}LRESULT(0)
+            if (code==0&&[OK,BACK,EXIT,950,951,952,953,954].contains(&id))||(id==MODAL_LIST&&code==LBN_DBLCLK as usize){MODAL_RESULT.with(|r|r.set(if id==MODAL_LIST{OK as i32}else{id as i32}));}LRESULT(0)
         }
         WM_TIMER if w.0==99&&TOAST.with(|t|t.get()==hwnd)=>{dismiss_toast();LRESULT(0)}
         WM_CLOSE if TOAST.with(|t|t.get()==hwnd)=>{dismiss_toast();LRESULT(0)}
@@ -708,7 +715,7 @@ impl Modal{
             if got<=0{if got==0{unsafe{PostQuitMessage(msg.wParam.0 as i32);}}return EXIT;}
             if msg.message==WM_KEYDOWN{
                 if msg.wParam.0==VK_ESCAPE.0 as usize{return cancel_id;}
-                if msg.wParam.0==VK_RETURN.0 as usize&&multiline!=Some(unsafe{GetFocus()}){let id=unsafe{GetDlgCtrlID(GetFocus())} as u16;return if [OK,BACK,EXIT].contains(&id){id}else{default};}
+                if msg.wParam.0==VK_RETURN.0 as usize&&multiline!=Some(unsafe{GetFocus()}){let id=unsafe{GetDlgCtrlID(GetFocus())} as u16;return if [OK,BACK,EXIT,950,951,952,953,954].contains(&id){id}else{default};}
             }
             unsafe{if !IsDialogMessageW(self.hwnd,&msg).as_bool(){let _=TranslateMessage(&msg);DispatchMessageW(&msg);}}
         }
