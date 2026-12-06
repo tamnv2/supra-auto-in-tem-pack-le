@@ -16,7 +16,7 @@ fn append<T:Serialize>(path:&Path,row:&T)->io::Result<()> {
     let mut f=OpenOptions::new().create(true).append(true).open(path)?;
     let mut bytes=serde_json::to_vec(row).map_err(json_err)?; bytes.push(b'\n');f.write_all(&bytes)?;f.sync_all()
 }
-pub fn root()->io::Result<PathBuf> {std::env::var_os("LOCALAPPDATA").map(PathBuf::from).map(|p|p.join("SupraAutoPackLe")).ok_or_else(||io::Error::new(io::ErrorKind::NotFound,"LOCALAPPDATA"))}
+pub fn root()->io::Result<PathBuf> {Ok(crate::storage::location()?.root)}
 #[derive(Clone,Serialize,Deserialize,Debug,PartialEq,Eq)]
 #[serde(rename_all="PascalCase")]
 pub struct PrintEntry {pub confirmed_at:String, #[serde(rename="SO")] pub so:String,pub cartons:u32}
