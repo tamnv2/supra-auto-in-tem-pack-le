@@ -42,7 +42,7 @@ struct App{
 }
 impl App{
     fn create(root:PathBuf,smoke:bool)->Result<Self>{
-        let hwnd=n::main_window(&format!("{PRODUCT_NAME} | 2.0.6"))?;
+        let hwnd=n::main_window(&format!("{PRODUCT_NAME} | 2.0.7"))?;
         let mut a=Self{hwnd,controls:HashMap::new(),page:WEB,web_visible:true,web_page:Page::Print,root,views:None,ready:None,busy:false,watch:vec![],startup:None,redirects:0,last_redirect:Instant::now()-Duration::from_secs(5),smoke,aux_state:None};
         a.compose()?;a.layout();a.refresh_accounts();a.refresh_watch();a.refresh_history();a.controls_state();Ok(a)
     }
@@ -173,17 +173,26 @@ impl App{
         if let Some(v)=self.views.as_ref(){let _=v.resize();}
     }
     fn status(&self,s:&str){n::set_text(self.h(STATE),s);}
+    // Readiness is independent of tab layout. Refresh it whenever the underlying
+    // state changes, even if the user is already on the even-print page.
+    fn apply_print_controls(&self,ready:bool,review:bool){
+        let input_ready=ready&&!review&&!self.busy&&self.startup.is_none();
+        n::enable(self.h(SO),input_ready);
+        n::enable(self.h(READY),!ready&&!review&&!self.busy&&self.views.is_some());
+        n::set_text(self.h(READY),if ready{"SUPRA ĐÃ SẴN SÀNG"}else{"SUPRA SẴN SÀNG"});
+    }
+    fn sync_print_controls(&self){
+        let ready=self.ready.is_some()&&self.views.as_ref().is_some_and(|v|!v.failed()&&Some(v.generation())==self.ready);
+        self.apply_print_controls(ready,ReviewMarker::new(&self.root).pending());
+    }
     fn controls_state(&self){
         let review=ReviewMarker::new(&self.root).pending();
         for (id,c) in &self.controls{
-            if nav_page(*id).is_some()||matches!(*id,SHOW|READY|EXPORT_CORRECTION|REVIEW|WEB_HIDE|WEB_PRINT|WEB_CORRECTION|WEB_SKU|WEB_DONE|AUTOSTART|CLEAR_BROWSER|HY_SAVE|HY_CLEAR|HY_LOGIN|HY_LOGOUT|CLIENT_SAVE|CLIENT_CLEAR|ACTIVATE|SKU_ADD|SKU_EDIT|SKU_DELETE|HISTORY_FOLDER|HISTORY_EXPORT|HISTORY_DATE|HY_USER|HY_PASS|CLIENT_USER|CLIENT_PASS){
+            if nav_page(*id).is_some()||matches!(*id,SHOW|EXPORT_CORRECTION|REVIEW|WEB_HIDE|WEB_PRINT|WEB_CORRECTION|WEB_SKU|WEB_DONE|AUTOSTART|CLEAR_BROWSER|HY_SAVE|HY_CLEAR|HY_LOGIN|HY_LOGOUT|CLIENT_SAVE|CLIENT_CLEAR|ACTIVATE|SKU_ADD|SKU_EDIT|SKU_DELETE|HISTORY_FOLDER|HISTORY_EXPORT|HISTORY_DATE|HY_USER|HY_PASS|CLIENT_USER|CLIENT_PASS){
                 n::enable(c.h,*id!=HISTORY_EXPORT||n::get_text(self.h(HISTORY_STATE)).is_empty());
             }
         }
-        let ready=self.ready.is_some()&&self.views.as_ref().is_some_and(|v|!v.failed()&&Some(v.generation())==self.ready);
-        n::enable(self.h(SO),ready&&!review&&!self.busy&&self.startup.is_none());
-        n::enable(self.h(READY),!ready&&!review&&!self.busy&&self.views.is_some());
-        n::set_text(self.h(READY),if ready{"SUPRA ĐÃ SẴN SÀNG"}else{"SUPRA SẴN SÀNG"});
+        self.sync_print_controls();
         n::set_text(self.h(SHOW),if self.web_visible{"ẨN TRÌNH DUYỆT"}else{"HIỆN TRÌNH DUYỆT"});
         n::enable(self.h(REVIEW),review);
         n::enable(self.h(STOP),true);n::enable(self.h(WEB_STOP),self.busy);
@@ -241,7 +250,7 @@ impl App{
         let result=Views::new(&self.root,parents);
         self.set_busy(false,None);
         self.views=Some(result?);self.ready=None;
-        self.reveal()?;self.status("Đăng nhập WMS, kiểm tra máy in rồi bấm SUPRA SẴN SÀNG.");
+        self.reveal()?;self.sync_print_controls();self.status("Đăng nhập WMS, kiểm tra máy in rồi bấm SUPRA SẴN SÀNG.");
         unsafe{SetTimer(Some(self.hwnd),1,1100,None);}
         Ok(())
     }
@@ -257,7 +266,14 @@ impl App{
     }
     fn check_startup(&mut self){
         let result=match self.startup.as_ref().map(|r|r.try_recv()){Some(Ok(r))=>Some(r),Some(Err(mpsc::TryRecvError::Disconnected))=>Some(Err("Không hoàn tất khởi tạo phiên tập kết.".into())),_=>None};
-        if let Some(result)=result{self.startup=None;self.refresh_accounts();self.controls_state();if let Err(e)=result{n::warn(self.hwnd,"Tài khoản tập kết",&e);}}
+        if let Some(result)=result{
+            self.startup=None;self.refresh_accounts();self.controls_state();
+            if self.ready.is_some()&&!self.busy&&!ReviewMarker::new(&self.root).pending(){
+                self.status("SUPRA SẴN SÀNG · Đã xác nhận thủ công · Nhập SO và Enter");
+                if self.page==EVEN{n::focus(self.h(SO));}
+            }
+            if let Err(e)=result{n::warn(self.hwnd,"Tài khoản tập kết",&e);}
+        }
     }
     fn tick(&mut self,id:usize){
         self.check_startup();
@@ -292,7 +308,11 @@ impl App{
         if !v.authenticated()||v.failed(){return Err("Chưa đăng nhập WMS. Hãy kiểm tra trình duyệt trước.".into());}
         if !n::ask(self.hwnd,"SUPRA SẴN SÀNG · Xác nhận thủ công","Xác nhận anh đã đăng nhập WMS và tự kiểm tra/thiết lập máy in phù hợp.\n\nBỏ qua bước phần mềm tự chọn máy in để mở ô nhập SO. Lệnh in sẽ chỉ được gửi sau khi WMS vượt qua kiểm tra trạng thái đơn, phạm vi kiện và nút in.\n\nPhần mềm không xác nhận máy in vật lý đã hoạt động. Tiếp tục?"){return Ok(());}
         self.ready=Some(v.generation());unsafe{let _=KillTimer(Some(self.hwnd),1);}
-        self.status("SUPRA SẴN SÀNG · Đã xác nhận thủ công · Nhập SO và Enter");self.web_visible=true;self.activate_tab(EVEN)?;n::focus(self.h(SO));Ok(())
+        self.sync_print_controls();
+        self.status(if self.startup.is_some(){"SUPRA ĐÃ XÁC NHẬN · Đang kiểm tra phiên HY1; ô SO sẽ tự mở khi hoàn tất."}else{"SUPRA SẴN SÀNG · Đã xác nhận thủ công · Nhập SO và Enter"});
+        self.web_visible=true;self.activate_tab(EVEN)?;
+        if self.startup.is_none(){n::focus(self.h(SO));}
+        Ok(())
     }
     fn print(&mut self)->Result<()>{
         if self.busy||self.startup.is_some(){return Ok(());}
@@ -612,6 +632,26 @@ pub fn run()->Result<()>{
             app.page=EVEN;app.layout();if !n::visible(app.h(HISTORY_GRID))||n::visible(app.h(HY_USER)){return Err("UI_SMOKE_EVEN_VISIBILITY".into());}
             app.page=SETTINGS;app.layout();if n::visible(app.h(HISTORY_GRID))||!n::visible(app.h(HY_USER)){return Err("UI_SMOKE_SETTINGS_VISIBILITY".into());}
             if n::get_text(app.h(NAV+EVEN))!="IN TEM CHẴN"||n::get_text(app.h(FOOTER))!=CREDIT{return Err("UI_SMOKE_LABEL".into());}
+            // Exercise the exact Win32 control update used after manual readiness.
+            // Synthetic state only: never contact WMS or print.
+            let enabled=|h|unsafe{windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(h).as_bool()};
+            app.page=EVEN;app.layout();
+            app.apply_print_controls(false,false);
+            if enabled(app.h(SO)){return Err("UI_SMOKE_SO_INITIAL_LOCK".into());}
+            app.apply_print_controls(true,false);
+            if !enabled(app.h(SO))||enabled(app.h(READY))||n::get_text(app.h(READY))!="SUPRA ĐÃ SẴN SÀNG"{return Err("UI_SMOKE_SO_READY_UNLOCK".into());}
+            app.activate_tab(SETTINGS)?;app.activate_tab(EVEN)?;
+            if !enabled(app.h(SO)){return Err("UI_SMOKE_SO_TAB_PRESERVE".into());}
+            app.apply_print_controls(true,true);
+            if enabled(app.h(SO)){return Err("UI_SMOKE_SO_REVIEW_LOCK".into());}
+            app.busy=true;app.apply_print_controls(true,false);
+            if enabled(app.h(SO)){return Err("UI_SMOKE_SO_BUSY_LOCK".into());}
+            app.busy=false;
+            let (_tx,rx)=mpsc::channel();app.startup=Some(rx);app.apply_print_controls(true,false);
+            if enabled(app.h(SO)){return Err("UI_SMOKE_SO_STARTUP_LOCK".into());}
+            app.startup=None;app.apply_print_controls(true,false);
+            if !enabled(app.h(SO)){return Err("UI_SMOKE_SO_STARTUP_UNLOCK".into());}
+            app.apply_print_controls(false,false);
             let mut d=n::Modal::new(app.hwnd,"Kiểm tra giao diện",480,220)?;
             d.label("CẢNH BÁO SKU",912,14,true,true,12,12,440,38)?;
             let edit=n::edit(d.hwnd,"TEST",933,13,ES_PASSWORD as u32,50)?;d.place(edit,12,56,440,48);
