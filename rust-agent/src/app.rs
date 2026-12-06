@@ -256,7 +256,7 @@ impl App{
         let result=Views::new(&self.root,parents);
         self.set_busy(false,None);
         self.views=Some(result?);self.ready=None;self.printer_stage=0;self.printer_started=None;
-        self.reveal()?;self.sync_print_controls();self.status("Đăng nhập WMS, kiểm tra máy in rồi bấm SUPRA SẴN SÀNG.");
+        self.reveal()?;self.sync_print_controls();self.status("Đăng nhập WMS · Tự mở bảng chọn máy in, sau đó xác nhận SUPRA SẴN SÀNG.");
         unsafe{SetTimer(Some(self.hwnd),1,1100,None);}
         Ok(())
     }
@@ -322,7 +322,7 @@ impl App{
     fn manual_ready(&mut self)->Result<()>{
         let v=self.views.as_ref().ok_or_else(||"Trình duyệt WMS chưa khởi tạo. Hãy mở WMS trước.".to_string())?;
         if !v.authenticated()||v.failed(){return Err("Chưa đăng nhập WMS. Hãy kiểm tra trình duyệt trước.".into());}
-        if !n::ask(self.hwnd,"SUPRA SẴN SÀNG · Xác nhận thủ công","Xác nhận anh đã đăng nhập WMS và tự kiểm tra/thiết lập máy in phù hợp.\n\nBỏ qua bước phần mềm tự chọn máy in để mở ô nhập SO. Lệnh in sẽ chỉ được gửi sau khi WMS vượt qua kiểm tra trạng thái đơn, phạm vi kiện và nút in.\n\nPhần mềm không xác nhận máy in vật lý đã hoạt động. Tiếp tục?"){return Ok(());}
+        if !n::ask(self.hwnd,"SUPRA SẴN SÀNG · Xác nhận thủ công","Xác nhận anh đã đăng nhập WMS và tự kiểm tra/thiết lập máy in phù hợp.\n\nPhần mềm chỉ tự mở bảng chọn máy in; người dùng tự chọn và xác nhận. Lệnh in sẽ chỉ được gửi sau khi WMS vượt qua kiểm tra trạng thái đơn, phạm vi kiện và nút in.\n\nPhần mềm không xác nhận máy in vật lý đã hoạt động. Tiếp tục?"){return Ok(());}
         self.ready=Some(v.generation());unsafe{let _=KillTimer(Some(self.hwnd),1);}
         self.sync_print_controls();
         self.status(if self.startup.is_some(){"SUPRA ĐÃ XÁC NHẬN · Đang kiểm tra phiên HY1; ô SO sẽ tự mở khi hoàn tất."}else{"SUPRA SẴN SÀNG · Đã xác nhận thủ công · Nhập SO và Enter"});
@@ -686,6 +686,14 @@ pub fn run()->Result<()>{
             app.startup=None;app.apply_print_controls(true,false);
             if !enabled(app.h(SO)){return Err("UI_SMOKE_SO_STARTUP_UNLOCK".into());}
             app.apply_print_controls(false,false);
+            for (hour,expected) in [(5,true),(6,false),(17,false),(18,true),(23,true)]{
+                n::set_theme(app.hwnd,THEME_AUTO,hour);
+                if n::dark()!=expected{return Err("UI_SMOKE_THEME_SCHEDULE".into());}
+            }
+            n::set_theme(app.hwnd,THEME_DARK,12);
+            if !n::dark(){return Err("UI_SMOKE_THEME_DARK".into());}
+            n::set_theme(app.hwnd,THEME_LIGHT,0);
+            if n::dark(){return Err("UI_SMOKE_THEME_LIGHT".into());}
             let mut d=n::Modal::new(app.hwnd,"Kiểm tra giao diện",480,220)?;
             d.label("CẢNH BÁO SKU",912,14,true,true,12,12,440,38)?;
             let edit=n::edit(d.hwnd,"TEST",933,13,ES_PASSWORD as u32,50)?;d.place(edit,12,56,440,48);
