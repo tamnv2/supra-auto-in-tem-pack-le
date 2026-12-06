@@ -499,7 +499,7 @@ impl App{
                 }
             }
             let source=self.root.clone();let config=storage::config_path().map_err(safe)?;
-            worker(move||{storage::low_priority();storage::relocate(&source,&target,&loc,&config).map(|_|()).map_err(|e|format!("Không di chuyển được dữ liệu: {e}. Dữ liệu nguồn vẫn giữ nguyên."))})
+            storage_worker(move||{storage::low_priority();storage::relocate(&source,&target,&loc,&config).map(|_|()).map_err(|e|format!("Không di chuyển được dữ liệu: {e}. Dữ liệu nguồn vẫn giữ nguyên."))})
         })();
         drop(progress);n::discard_commands();
         match result{
@@ -575,10 +575,19 @@ fn storage_dialog(owner:HWND,root:&Path)->Result<Option<PathBuf>>{
                 let Some(parent)=n::pick_folder(d.hwnd) else{continue;};
                 return Ok(Some(parent.join("SupraAutoPackLe")));
             }
-            953=>return Ok(Some(storage::default_root().map_err(safe)?)),
+            953=>{let p=storage::default_root().map_err(safe)?;if p==root{n::info(d.hwnd,"Vị trí mặc định","Dữ liệu đang ở vị trí mặc định.");}else{return Ok(Some(p));}}
             _=>return Ok(None)
         }
     }
+}
+fn storage_worker<T:Send+'static>(f:impl FnOnce()->Result<T>+Send+'static)->Result<T>{
+    let (tx,rx)=mpsc::channel();let task=thread::spawn(move||{let _=tx.send(f());});
+    let result=loop{
+        match rx.try_recv(){Ok(r)=>break r,Err(mpsc::TryRecvError::Disconnected)=>break Err("Không hoàn thành tác vụ lưu trữ.".into()),Err(mpsc::TryRecvError::Empty)=>{}}
+        // Never abandon an in-progress copy even if a quit message arrives.
+        let _=browser::pump();thread::sleep(Duration::from_millis(40));
+    };
+    let _=task.join();result
 }
 fn display_dt(s:&str)->String{store::timestamp(s).map(|d|d.format("%d/%m/%Y %H:%M:%S").to_string()).unwrap_or_default()}
 fn worker<T:Send+'static>(f:impl FnOnce()->Result<T>+Send+'static)->Result<T>{
