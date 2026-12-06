@@ -38,7 +38,7 @@ pub fn corrections(store:&BusinessStore,path:&Path,from:Option<NaiveDate>,to:Opt
     let header=Format::new().set_bold().set_background_color(Color::RGB(0x193454)).set_font_color(Color::White);
     let date=Format::new().set_num_format("dd/mm/yyyy hh:mm:ss");
     let wrap=Format::new().set_text_wrap();
-    for (i,h) in ["Mã SO","Thời gian sửa kiện","Số kiện trước khi sửa","Số kiện sau khi sửa","Lý do sửa"].iter().enumerate(){sheet.write_string_with_format(0,i as u16,*h,&header)?;}
+    for (i,h) in ["Mã SO","Thời gian sửa kiện","Số kiện trước khi sửa","Số kiện sau khi sửa","Lý do sửa","SKU ảnh hưởng"].iter().enumerate(){sheet.write_string_with_format(0,i as u16,*h,&header)?;}
     sheet.set_row_height(0,30.)?;
     for (i,r) in rows.iter().enumerate(){let row=(i+1) as u32;
         sheet.write_string(row,0,safe(&r.so))?;
@@ -47,11 +47,25 @@ pub fn corrections(store:&BusinessStore,path:&Path,from:Option<NaiveDate>,to:Opt
             if let Ok(n)=r.before_count.parse::<i32>(){sheet.write_number(row,2,n as f64)?;}else{sheet.write_string(row,2,safe(&r.before_count))?;}
         }else{sheet.write_string(row,2,safe(&r.before_count))?;}
         sheet.write_number(row,3,r.after_count as f64)?;
-        sheet.write_string_with_format(row,4,safe(&r.reason),&wrap)?;
+        sheet.write_string_with_format(row,4,&r.reason,&wrap)?;
+        let codes=r.affected_skus.join(", ");
+        let cell=if codes.encode_utf16().count()>32000{format!("{} SKU — xem sheet Chi tiết SKU",r.affected_skus.len())}else{codes};
+        sheet.write_string_with_format(row,5,&cell,&wrap)?;
     }
-    for (i,w) in [26.,23.,24.,24.,65.].iter().enumerate(){sheet.set_column_width(i as u16,*w)?;}
+    for (i,w) in [26.,23.,24.,24.,65.,65.].iter().enumerate(){sheet.set_column_width(i as u16,*w)?;}
     sheet.set_freeze_panes(1,0)?;
-    if !rows.is_empty(){sheet.autofilter(0,0,rows.len() as u32,4)?;}
+    if !rows.is_empty(){sheet.autofilter(0,0,rows.len() as u32,5)?;}
+    if rows.iter().any(|r|!r.affected_skus.is_empty()){
+        let detail=book.add_worksheet();detail.set_name("Chi tiết SKU")?;
+        for (i,h) in ["Mã SO","Thời gian sửa kiện","SKU","Mã lượt sửa"].iter().enumerate(){detail.write_string_with_format(0,i as u16,*h,&header)?;}
+        let mut row=1u32;
+        for r in &rows{for sku in &r.affected_skus{
+            detail.write_string(row,0,&r.so)?;detail.write_datetime_with_format(row,1,timestamp(&r.corrected_at)?,&date)?;
+            detail.write_string(row,2,sku)?;detail.write_string(row,3,&r.id)?;row+=1;
+        }}
+        for (i,w) in [26.,23.,24.,38.].iter().enumerate(){detail.set_column_width(i as u16,*w)?;}
+        detail.set_freeze_panes(1,0)?;detail.autofilter(0,0,row-1,3)?;
+    }
     book.save(path)?;Ok(rows.len())
 }
 #[cfg(test)]

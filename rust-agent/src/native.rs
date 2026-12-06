@@ -13,8 +13,9 @@ const MODAL_CLASS:&str="SupraEvenAgentDialogV2";
 pub const NAV_BASE:u16=100;pub const STOP:u16=203;pub const WEB_STOP:u16=225;
 pub const OK:u16=900;pub const BACK:u16=901;pub const EXIT:u16=902;pub const MODAL_LIST:u16=905;
 pub const SO:u16=200;pub const SKU_GRID:u16=310;pub const HISTORY_DATE:u16=320;
+pub const CORRECTION_OTHER:u16=936;pub const CORRECTION_REASON:u16=935;
 pub const COLOR_NAVY:u32=0x1a2b45;pub const COLOR_BG:u32=0xf7f9fc;pub const COLOR_BLUE:u32=0x1e66af;
-pub const COLOR_GREEN:u32=0x17844b;pub const COLOR_RED:u32=0xb13131;pub const COLOR_GRAY:u32=0x646e78;
+pub const COLOR_GREEN:u32=0x17844b;pub const COLOR_RED:u32=0xb13131;pub const COLOR_GRAY:u32=0x646e78;pub const COLOR_AMBER:u32=0xa65b09;
 fn color(rgb:u32)->COLORREF{COLORREF(((rgb>>16)&255)|(rgb&0xff00)|((rgb&255)<<16))}
 pub fn wide(s:&str)->Vec<u16>{s.encode_utf16().chain(Some(0)).collect()}
 fn instance()->Result<HINSTANCE>{unsafe{GetModuleHandleW(None).map(|m|HINSTANCE(m.0)).map_err(|e|e.to_string())}}
@@ -26,7 +27,7 @@ thread_local!{
     static CANCEL:RefCell<Option<Arc<AtomicBool>>>=const{RefCell::new(None)};
     static MODAL_RESULT:Cell<i32>=const{Cell::new(-1)};
     static ACTIVE_NAV:Cell<u16>=const{Cell::new(NAV_BASE)};
-    static FONTS:RefCell<HashMap<(u32,i32,bool),HFONT>>=RefCell::new(HashMap::new());
+    static FONTS:RefCell<HashMap<(u32,i32,bool,bool),HFONT>>=RefCell::new(HashMap::new());
     static AUX:RefCell<Option<Box<dyn FnMut(u16)>>>=RefCell::new(None);
     static TOAST:Cell<HWND>=const{Cell::new(HWND(std::ptr::null_mut()))};
     static BRUSHES:RefCell<HashMap<u32,HBRUSH>>=RefCell::new(HashMap::new());
@@ -43,25 +44,47 @@ fn dispatch_aux(id:u16){
     let handler=AUX.with(|a|a.borrow_mut().take());
     if let Some(mut h)=handler{h(id);AUX.with(|a|*a.borrow_mut()=Some(h));}
 }
-fn close_toast(owner:HWND){
-    unsafe{let _=KillTimer(Some(owner),99);}
-    TOAST.with(|t|{let h=t.replace(HWND::default());if !h.0.is_null(){unsafe{let _=DestroyWindow(h);}}});
+pub fn toast_active()->bool{TOAST.with(|t|!t.get().0.is_null())}
+pub fn dismiss_toast(){
+    TOAST.with(|t|{let h=t.replace(HWND::default());if !h.0.is_null(){unsafe{let _=KillTimer(Some(h),99);let _=DestroyWindow(h);}}});
 }
-pub fn toast(owner:HWND,message:&str){
-    close_toast(owner);
-    let c=wide(MODAL_CLASS);let t=wide("");let w=scale(owner,410);let h=scale(owner,96);
+fn close_toast(_owner:HWND){dismiss_toast();}
+pub fn toast(owner:HWND,message:&str){notice(owner,"Thông báo",message,914);}
+fn notice(owner:HWND,title:&str,message:&str,kind:u16){
+    dismiss_toast();
+    let root=if owner.0.is_null(){owner}else{unsafe{GetAncestor(owner,GA_ROOTOWNER)}};
+    let owner=if root.0.is_null(){owner}else{root};
+    let c=wide(MODAL_CLASS);let t=wide("");let w=scale(owner,456);let h=scale(owner,150);
     let mut area=RECT::default();
-    unsafe{let _=SystemParametersInfoW(SPI_GETWORKAREA,0,Some((&mut area as *mut RECT).cast()),SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));}
+    unsafe{
+        let monitor=MonitorFromWindow(owner,MONITOR_DEFAULTTONEAREST);
+        let mut mi=MONITORINFO{cbSize:std::mem::size_of::<MONITORINFO>() as u32,..Default::default()};
+        if GetMonitorInfoW(monitor,&mut mi).as_bool(){area=mi.rcWork;}
+        else{let _=SystemParametersInfoW(SPI_GETWORKAREA,0,Some((&mut area as *mut RECT).cast()),SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));}
+    }
     if area.right<=area.left{return;}
     let Ok(instance)=instance()else{return;};
     let Ok(win)=(unsafe{CreateWindowExW(WS_EX_TOPMOST|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,PCWSTR(c.as_ptr()),PCWSTR(t.as_ptr()),WS_POPUP|WS_BORDER,
-        area.right-w-16,area.bottom-h-16,w,h,Some(owner),None,Some(instance),None)})else{return;};
-    if let Ok(label)=label(win,message,914,11,true,false){
-        set_rect(label,scale(owner,12),scale(owner,8),w-scale(owner,24),h-scale(owner,18));show(label,true);
+        area.right-w-scale(owner,16),area.bottom-h-scale(owner,16),w,h,if owner.0.is_null(){None}else{Some(owner)},None,Some(instance),None)})else{return;};
+    if let Ok(heading)=label(win,title,if kind==922{924}else if kind==923{925}else{926},12,true,false){
+        set_rect(heading,scale(owner,10),scale(owner,10),w-scale(owner,20),scale(owner,31));show(heading,true);
     }
-    unsafe{let _=ShowWindow(win,SW_SHOWNOACTIVATE);SetTimer(Some(owner),99,5000,None);}
+    if let Ok(body)=label(win,message,kind,11,false,false){
+        set_rect(body,scale(owner,10),scale(owner,43),w-scale(owner,20),h-scale(owner,54));show(body,true);
+    }
     TOAST.with(|t|t.set(win));
+    unsafe{if SetTimer(Some(win),99,5000,None)==0{dismiss_toast();return;}let _=ShowWindow(win,SW_SHOWNOACTIVATE);}
 }
+/// Fatal startup errors have no main message loop; keep only a timed toast loop.
+pub fn fatal_notice(title:&str,message:&str){
+    let _=initialize();
+    notice(HWND::default(),title,message,923);
+    if !toast_active(){message_box_fallback(title,message);return;}
+    let mut msg=MSG::default();
+    while toast_active(){let got=unsafe{GetMessageW(&mut msg,None,0,0)}.0;if got<=0{break;}unsafe{let _=TranslateMessage(&msg);DispatchMessageW(&msg);}}
+    dismiss_toast();
+}
+fn message_box_fallback(title:&str,message_text:&str){message(HWND::default(),title,message_text,MB_OK|MB_ICONWARNING);}
 pub fn request_stop(owner:HWND){
     CANCEL.with(|c|{if let Some(c)=c.borrow().as_ref(){c.store(true,Ordering::Release);}});
     toast(owner,"ĐÃ YÊU CẦU DỪNG IN TEM\nNếu lệnh đã gửi, kiểm tra WMS/máy in; không tự in lại.");
@@ -125,10 +148,11 @@ pub fn invalidate(hwnd:HWND){unsafe{let _=InvalidateRect(Some(hwnd),None,true);}
 pub fn set_text(hwnd:HWND,text:&str){let w=wide(text);unsafe{let _=SetWindowTextW(hwnd,PCWSTR(w.as_ptr()));}invalidate(hwnd);}
 pub fn get_text(hwnd:HWND)->String{unsafe{let n=GetWindowTextLengthW(hwnd).max(0) as usize;let mut w=vec![0;n+1];let got=GetWindowTextW(hwnd,&mut w).max(0) as usize;String::from_utf16_lossy(&w[..got])}}
 pub fn send(hwnd:HWND,msg:u32,w:usize,l:isize)->isize{unsafe{SendMessageW(hwnd,msg,Some(WPARAM(w)),Some(LPARAM(l))).0}}
-fn font_handle(dpi:u32,pt:i32,bold:bool)->HFONT{
+fn font_handle(dpi:u32,pt:i32,bold:bool)->HFONT{font_face(dpi,pt,bold,false)}
+fn font_face(dpi:u32,pt:i32,bold:bool,icon:bool)->HFONT{
     FONTS.with(|cache|{
-        let mut cache=cache.borrow_mut();*cache.entry((dpi,pt,bold)).or_insert_with(||{
-            let face=wide("Segoe UI");
+        let mut cache=cache.borrow_mut();*cache.entry((dpi,pt,bold,icon)).or_insert_with(||{
+            let face=wide(if icon{"Segoe MDL2 Assets"}else{"Segoe UI"});
             unsafe{CreateFontW(-((pt as i64*dpi as i64+36)/72) as i32,0,0,0,if bold{700}else{400},0,0,0,
               DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,
               DEFAULT_PITCH.0 as u32|FF_DONTCARE.0 as u32,PCWSTR(face.as_ptr()))}
@@ -198,9 +222,13 @@ pub fn grid_rows(h:HWND,rows:&[Vec<String>]){
         for (j,value) in row.iter().enumerate().skip(1){let mut text=wide(value);item.iSubItem=j as i32;item.pszText=PWSTR(text.as_mut_ptr());send(h,LVM_SETITEMTEXTW,i,&item as *const _ as isize);}
     }send(h,WM_SETREDRAW,1,0);invalidate(h);
 }
+pub fn grid_count(h:HWND)->usize{send(h,LVM_GETITEMCOUNT,0,0).max(0) as usize}
+pub fn grid_checkboxes(h:HWND){send(h,LVM_SETEXTENDEDLISTVIEWSTYLE,4,4);}
+pub fn grid_checked(h:HWND)->Vec<usize>{(0..grid_count(h)).filter(|i|send(h,LVM_GETITEMSTATE,*i,0xf000)&0xf000==0x2000).collect()}
+pub fn grid_set_checked(h:HWND,i:usize,on:bool){let item=LVITEMW{stateMask:LIST_VIEW_ITEM_STATE_FLAGS(0xf000),state:LIST_VIEW_ITEM_STATE_FLAGS(if on{0x2000}else{0x1000}),..Default::default()};send(h,LVM_SETITEMSTATE,i,&item as *const _ as isize);}
 pub fn grid_selected(h:HWND)->Option<usize>{let i=send(h,LVM_GETNEXTITEM,usize::MAX,LVNI_SELECTED as isize);if i<0{None}else{Some(i as usize)}}
-pub fn info(owner:HWND,title:&str,text:&str){message(owner,title,text,MB_OK|MB_ICONINFORMATION);}
-pub fn warn(owner:HWND,title:&str,text:&str){message(owner,title,text,MB_OK|MB_ICONWARNING);}
+pub fn info(owner:HWND,title:&str,text:&str){notice(owner,title,text,922);}
+pub fn warn(owner:HWND,title:&str,text:&str){notice(owner,title,text,923);}
 pub fn ask(owner:HWND,title:&str,text:&str)->bool{message(owner,title,text,MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)==IDYES}
 fn message(owner:HWND,title:&str,text:&str,flags:MESSAGEBOX_STYLE)->MESSAGEBOX_RESULT{
     let t=wide(title);let v=wide(text);unsafe{MessageBoxW(Some(owner),PCWSTR(v.as_ptr()),PCWSTR(t.as_ptr()),flags)}
@@ -228,6 +256,8 @@ fn label_colors(id:u16,text:&str)->(u32,u32){
         911|912=>(0xffffff,0xb91c1c),
         915|916..=921=>(0x991b1b,0xfee2e2),
         914=>(0x78350f,0xfef3c7),
+        922=>(0x064e3b,0xd1fae5),923=>(0x991b1b,0xfee2e2),
+        924=>(0xffffff,COLOR_GREEN),925=>(0xffffff,COLOR_RED),926=>(0xffffff,COLOR_AMBER),
         1060=>(0xffffff,COLOR_BLUE),
         1035|1045 if text.starts_with("Đã")||text.starts_with("Máy đã")=>(0x064e3b,0xd1fae5),
         1003 if text.starts_with("CẢNH BÁO")||text.starts_with("LỖI")=>(0xffffff,0xb91c1c),
@@ -249,7 +279,7 @@ fn draw_label(d:&DRAWITEMSTRUCT,id:u16){
         let align=if id==190{DT_RIGHT}else if style&0x0200!=0{DT_CENTER}else{DT_LEFT};
         let mut rect=d.rcItem;let pad=scale(d.hwndItem,if matches!(id,1003|1060){10}else{2});rect.left+=pad;rect.right-=pad;
         let mut buf=wide(&text);
-        if !text.contains('\n')&&!matches!(id,1003|1011..=1016|1021|1033|1041|1043|1046|1062|931|914){
+        if !text.contains('\n')&&!matches!(id,1003|1011..=1016|1021|1033|1041|1043|1046|1062|931|914|922|923){
             DrawTextW(d.hDC,&mut buf,&mut rect,align|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
         }else{
             let mut measured=rect;DrawTextW(d.hDC,&mut buf,&mut measured,DT_CALCRECT|DT_WORDBREAK|DT_NOPREFIX);
@@ -259,6 +289,30 @@ fn draw_label(d:&DRAWITEMSTRUCT,id:u16){
         if !prev.0.is_null(){let _=SelectObject(d.hDC,prev);}
     }
 }
+// Single palette and semantic icon mapping for every native action, including dialogs.
+fn action_color(id:u16,text:&str)->u32{
+    match id{
+        202|205|224|272|282|284|OK=>COLOR_GREEN,
+        STOP|WEB_STOP|241|273|283|303=>COLOR_RED,
+        222|302=>COLOR_AMBER,
+        BACK if text.contains("SỬA")=>COLOR_AMBER,
+        BACK|EXIT|275=>COLOR_GRAY,
+        _=>COLOR_BLUE
+    }
+}
+fn action_icon(id:u16,text:&str)->Option<char>{
+    let code=match id{
+        100=>0xe8a5,101=>0xe774,102=>0xe713,104=>0xe7ba,106=>0xe946,
+        201|220=>if text.contains("ẨN"){0xed1a}else{0xe8a7},
+        202|205|224|OK=>0xe73e,203|225=>0xe71a,
+        204|322=>0xe896,221=>0xe749,222|302=>0xe70f,223=>0xe8a9,
+        241|273|283|303=>0xe74d,272|282=>0xe74e,274=>0xe72e,275=>0xe8ac,
+        284=>0xe72e,301=>0xe710,321=>0xe8b7,
+        BACK=>if text.contains("SỬA"){0xe70f}else{0xe72b},EXIT=>0xe711,
+        _=>return None
+    };char::from_u32(code)
+}
+fn shade(rgb:u32)->u32{((rgb&0xff0000)*4/5&0xff0000)|((rgb&0x00ff00)*4/5&0x00ff00)|((rgb&0xff)*4/5)}
 fn common_proc(_hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->Option<LRESULT>{
     match msg{
         WM_COMMAND if (2000..3000).contains(&((w.0&0xffff) as u16)) && ((w.0>>16)&0xffff)==0=>{
@@ -274,7 +328,7 @@ fn common_proc(_hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->Option<LRESULT>{
                 1=>Some(LRESULT(0x20)),
                 0x00010001=>Some(LRESULT(0x20)),
                 0x00030001=>{
-                    if cd.iSubItem==0{
+                    if cd.iSubItem==0||cd.iSubItem==1{
                         cd.clrText=color(0xffffff);cd.clrTextBk=color(0xb91c1c);
                         let f=font_handle(unsafe{GetDpiForWindow(header.hwndFrom)}.max(96),13,true);
                         unsafe{let _=SelectObject(cd.nmcd.hdc,HGDIOBJ(f.0));}
@@ -298,15 +352,30 @@ fn common_proc(_hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->Option<LRESULT>{
             let nav=(NAV_BASE..NAV_BASE+7).contains(&id);
             let chosen=ACTIVE_NAV.with(|x|x.get()==id);
             let ready_badge=id==202&&disabled&&get_text(d.hwndItem)=="SUPRA ĐÃ SẴN SÀNG";
-            let base=if ready_badge{COLOR_GREEN}else if disabled{0xd8dce2}else if nav{if chosen{COLOR_NAVY}else{0xe7edf5}}else{match id{202|205|224|322|OK=>COLOR_GREEN,STOP|WEB_STOP|241|303=>COLOR_RED,BACK=>0xc4761c,EXIT=>COLOR_GRAY,_=>COLOR_BLUE}};
+            let caption=get_text(d.hwndItem);
+            let base=if ready_badge{COLOR_GREEN}else if disabled{0xd8dce2}else if nav{if chosen{COLOR_NAVY}else{0xe7edf5}}else{action_color(id,&caption)};
             let text_color=if ready_badge{0xffffff}else if disabled{0x6e7681}else if nav&&!chosen{0x1e2d44}else{0xffffff};
-            let base=if !disabled&&(d.itemState.0&ODS_SELECTED.0)!=0{COLOR_NAVY}else{base};
+            let base=if !disabled&&(d.itemState.0&ODS_SELECTED.0)!=0{shade(base)}else{base};
             unsafe{
                 let brush=CreateSolidBrush(color(base));FillRect(d.hDC,&d.rcItem,brush);let _=DeleteObject(HGDIOBJ(brush.0));
                 SetBkMode(d.hDC,TRANSPARENT);SetTextColor(d.hDC,color(text_color));
-                let mut text=wide(&get_text(d.hwndItem));let mut rect=d.rcItem;
-                rect.left+=4;rect.right-=4;
+                let dpi=GetDpiForWindow(d.hwndItem).max(96);
+                let f=font_handle(dpi,10,true);let previous=SelectObject(d.hDC,HGDIOBJ(f.0));
+                let mut text=wide(&caption);let mut rect=d.rcItem;
+                let pad=scale(d.hwndItem,5);rect.left+=pad;rect.right-=pad;
+                if let Some(glyph)=action_icon(id,&caption){
+                    let icon_w=scale(d.hwndItem,20);let gap=scale(d.hwndItem,5);
+                    let mut measure=RECT::default();DrawTextW(d.hDC,&mut text,&mut measure,DT_CALCRECT|DT_SINGLELINE|DT_NOPREFIX);
+                    let avail=(rect.right-rect.left).max(0);
+                    let text_w=(measure.right-measure.left).min((avail-icon_w-gap).max(0));
+                    let x=rect.left+(avail-icon_w-gap-text_w).max(0)/2;
+                    let mut ir=RECT{left:x,right:x+icon_w,top:rect.top,bottom:rect.bottom};
+                    let icon_font=font_face(dpi,12,false,true);let _=SelectObject(d.hDC,HGDIOBJ(icon_font.0));
+                    let mut icon=wide(&glyph.to_string());DrawTextW(d.hDC,&mut icon,&mut ir,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
+                    let _=SelectObject(d.hDC,HGDIOBJ(f.0));rect.left=x+icon_w+gap;rect.right=(rect.left+text_w+1).min(rect.right);
+                }
                 DrawTextW(d.hDC,&mut text,&mut rect,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
+                if !previous.0.is_null(){let _=SelectObject(d.hDC,previous);}
                 if (d.itemState.0&ODS_FOCUS.0)!=0{let mut f=d.rcItem;f.left+=3;f.top+=3;f.right-=3;f.bottom-=3;let _=DrawFocusRect(d.hDC,&f);}
             }Some(LRESULT(1))
         }
@@ -362,8 +431,14 @@ unsafe extern "system" fn modal_proc(hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->LRESU
     match msg{
         WM_COMMAND=>{
             let id=(w.0&0xffff) as u16;let code=(w.0>>16)&0xffff;
+            if id==CORRECTION_OTHER&&code==0{
+                if let (Ok(check),Ok(reason))=(unsafe{GetDlgItem(Some(hwnd),CORRECTION_OTHER as i32)},unsafe{GetDlgItem(Some(hwnd),CORRECTION_REASON as i32)}){let on=checked(check);enable(reason,on);show(reason,on);}
+                return LRESULT(0);
+            }
             if (code==0&&[OK,BACK,EXIT].contains(&id))||(id==MODAL_LIST&&code==LBN_DBLCLK as usize){MODAL_RESULT.with(|r|r.set(if id==MODAL_LIST{OK as i32}else{id as i32}));}LRESULT(0)
         }
+        WM_TIMER if w.0==99&&TOAST.with(|t|t.get()==hwnd)=>{dismiss_toast();LRESULT(0)}
+        WM_CLOSE if TOAST.with(|t|t.get()==hwnd)=>{dismiss_toast();LRESULT(0)}
         WM_CLOSE=>{MODAL_RESULT.with(|r|r.set(903));LRESULT(0)}
         _=>unsafe{DefWindowProcW(hwnd,msg,w,l)}
     }

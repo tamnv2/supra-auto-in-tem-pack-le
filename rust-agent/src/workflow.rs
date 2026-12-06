@@ -18,6 +18,22 @@ pub fn auto_print(cartons:Cartons, audit_complete:bool, matches:usize)->bool {
 pub fn correction_valid(quantity: u32, reason: &str) -> bool {
     (1..=999999).contains(&quantity) && (3..=300).contains(&reason.trim().encode_utf16().count())
 }
+/// A checked SKU is a reason in its own right; free text is optional only when not selected.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CorrectionReason { pub skus:Vec<String>, pub other:Option<String> }
+impl CorrectionReason {
+    pub fn new<I:IntoIterator<Item=String>>(skus:I,other:Option<&str>)->Self {
+        let mut seen=std::collections::HashSet::new();
+        let skus=skus.into_iter().map(|s|s.trim().to_uppercase()).filter(|s|seen.insert(s.clone())).collect();
+        Self{skus,other:other.map(|s|s.split_whitespace().collect::<Vec<_>>().join(" "))}
+    }
+    pub fn valid(&self,quantity:u32)->bool {
+        (1..=999999).contains(&quantity)&&self.skus.len()<=8000&&
+        self.skus.iter().all(|s|valid_code(s,1))&&
+        self.other.as_ref().map_or(!self.skus.is_empty(),|s|correction_valid(quantity,s)&&!s.chars().any(char::is_control))
+    }
+    pub fn summary(&self)->String{self.other.clone().unwrap_or_else(||"SKU ảnh hưởng".into())}
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Page { pub size: u32, pub start: u32, pub end: u32, pub rows: u32, pub total: u32, pub last: bool }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,6 +121,16 @@ mod tests {
         assert!(!auto_print(Cartons{finish:2,total:2,..c},true,0));
         assert!(!auto_print(Cartons{sku_count:2,..c},true,0));
         assert!(!auto_print(Cartons{begin:2,..c},true,0));
+    }
+    #[test] fn checked_sku_or_explicit_other_required() {
+        let sku=CorrectionReason::new(vec![" ab123 ".into(),"AB123".into()],None);
+        assert_eq!(sku.skus,vec!["AB123"]);assert!(sku.valid(2));assert!(!sku.valid(0));
+        assert!(!CorrectionReason::new(Vec::<String>::new(),None).valid(2));
+        assert!(!CorrectionReason::new(vec!["AB123".into()],Some("  ")).valid(2));
+        assert!(CorrectionReason::new(Vec::<String>::new(),Some("Lý do khác")).valid(2));
+        assert!(CorrectionReason::new(vec!["AB123".into()],Some("Sai quy cách")).valid(2));
+        assert!(!CorrectionReason::new(vec!["BAD SKU".into()],None).valid(2));
+        assert!(!CorrectionReason::new(Vec::<String>::new(),Some(&"x".repeat(301))).valid(2));
     }
     #[test] fn incomplete_sku_blocks_confirmation() {
         let mut j=Job::default(); assert!(j.start("SO123",true));

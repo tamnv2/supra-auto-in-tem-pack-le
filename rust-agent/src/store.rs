@@ -47,16 +47,16 @@ impl BusinessStore {
         row.day()?; if row.before_count.trim().is_empty() || row.before_count.encode_utf16().count()>40 || row.before_count.chars().any(char::is_control) || row.reason.encode_utf16().count()>300{return Err(invalid());}
         fs::create_dir_all(&self.root)?;
         let path=self.root.join("carton-corrections.jsonl");append(&path,row)?;
-        let found=BufReader::new(fs::File::open(path)?).lines().filter_map(Result::ok).filter_map(|l|serde_json::from_str::<Correction>(&l).ok()).any(|r|r.id==row.id && r.so==row.so && r.after_count==row.after_count && r.reason==row.reason);
+        let found=BufReader::new(fs::File::open(path)?).lines().filter_map(Result::ok).filter_map(|l|serde_json::from_str::<Correction>(&l).ok()).any(|r|&r==row);
         if found{Ok(())}else{Err(invalid())}
     }
 }
 #[derive(Clone,Serialize,Deserialize,Debug,PartialEq,Eq)]
 #[serde(rename_all="PascalCase")]
-pub struct Correction {pub id:String,#[serde(rename="SO")]pub so:String,pub corrected_at:String,pub before_count:String,pub after_count:u32,pub reason:String}
+pub struct Correction {pub id:String,#[serde(rename="SO")]pub so:String,pub corrected_at:String,pub before_count:String,pub after_count:u32,pub reason:String,#[serde(default,skip_serializing_if="Vec::is_empty")]pub affected_skus:Vec<String>}
 impl Correction {
     fn day(&self)->io::Result<NaiveDate>{
-        if self.id.trim().is_empty() || !valid_so(&self.so) || !(1..=999999).contains(&self.after_count) || self.reason.trim().is_empty(){return Err(invalid());}Ok(timestamp(&self.corrected_at)?.date())
+        if self.id.trim().is_empty() || !valid_so(&self.so) || !(1..=999999).contains(&self.after_count) || self.reason.trim().is_empty()||self.affected_skus.len()>8000||self.affected_skus.iter().any(|s|!valid_code(s,1))||self.affected_skus.iter().collect::<HashSet<_>>().len()!=self.affected_skus.len(){return Err(invalid());}Ok(timestamp(&self.corrected_at)?.date())
     }
 }
 #[derive(Clone,Serialize,Deserialize,Debug,PartialEq,Eq)]
@@ -111,6 +111,14 @@ mod tests{
     #[test]fn wire_format(){
         let r:PrintEntry=serde_json::from_str(r#"{"ConfirmedAt":"2026-12-06T20:00:00","SO":"SO123","Cartons":2}"#).unwrap();
         assert_eq!(r.day().unwrap().to_string(),"2026-12-06");assert_eq!(serde_json::to_value(r).unwrap()["SO"],"SO123");
+    }
+    #[test]fn corrections_keep_legacy_and_selected_skus(){
+        let legacy:Correction=serde_json::from_str(r#"{"Id":"old","SO":"SO123","CorrectedAt":"2026-12-06T20:00:00","BeforeCount":"1","AfterCount":2,"Reason":"Sai số kiện"}"#).unwrap();
+        assert!(legacy.affected_skus.is_empty());
+        let d=tempfile::tempdir().unwrap();let mut store=BusinessStore::new(d.path().into());
+        store.append_correction(&legacy).unwrap();
+        let new=Correction{id:"new".into(),affected_skus:vec!["10000001".into(),"10000002".into()],reason:"SKU ảnh hưởng".into(),..legacy.clone()};
+        store.append_correction(&new).unwrap();assert_eq!(store.corrections(None,None).unwrap(),vec![legacy,new]);
     }
     #[test]fn watch_crud_and_conflicting_names(){
         let mut rows=vec![];add_watch(&mut rows," abc ",NOW).unwrap();assert!(add_watch(&mut rows,"ABC",NOW).is_err());
