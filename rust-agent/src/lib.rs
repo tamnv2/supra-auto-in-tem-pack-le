@@ -12,3 +12,6 @@ pub const WMS_PRINTER_JS: &str = include_str!("../wms/printer.js");
 pub mod excel;
 #[cfg(windows)]
 pub mod protected;
+
+#[cfg(windows)]
+pub mod session;
