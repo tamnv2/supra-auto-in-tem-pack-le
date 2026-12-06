@@ -21,8 +21,26 @@ pub struct Route{#[serde(alias="Prefix")]prefix:String,#[serde(alias="Slot")]slo
 #[derive(Deserialize)]
 pub struct Profile{#[serde(alias="Auth")]auth:String,#[serde(alias="Routes")]routes:Vec<Route>,#[serde(alias="Paths")]paths:HashMap<String,String>,#[serde(alias="Fields")]fields:HashMap<String,String>,#[serde(alias="Form")]form:HashMap<String,String>,#[serde(alias="JobValue")]#[serde(rename="jobValue")]job_value:String,#[serde(alias="KnownErrors")]#[serde(rename="knownErrors")]known_errors:Vec<String>}
 impl Profile{
+    pub fn install(source:&Path,destination:&Path)->Result<()> {
+        Self::load(source)?;
+        if source==destination{return Ok(());}
+        let data=fs::read(source).map_err(local)?;
+        if !format!("{:X}",Sha256::digest(&data)).eq_ignore_ascii_case(PROFILE_HASH){return Err(fail("Cấu hình tập kết không đúng phiên bản."));}
+        let parent=destination.parent().ok_or_else(||fail("Không xác định thư mục cấu hình."))?;
+        fs::create_dir_all(parent).map_err(local)?;
+        let mut temp=tempfile::NamedTempFile::new_in(parent).map_err(local)?;
+        use std::io::Write;temp.write_all(&data).map_err(local)?;temp.as_file().sync_all().map_err(local)?;
+        temp.persist(destination).map_err(|e|local(e.error))?;Ok(())
+    }
+    pub fn discover(root:&Path,exe_dir:&Path)->std::path::PathBuf {
+        let dest=root.join("gather-profile.json");if Self::load(&dest).is_ok(){return dest;}
+        let adjacent=exe_dir.join("gather-profile.json");if Self::install(&adjacent,&dest).is_ok(){return dest;}
+        if let Some(parent)=exe_dir.parent(){if let Ok(entries)=fs::read_dir(parent){for entry in entries.flatten().take(128){if entry.file_type().is_ok_and(|t|t.is_dir()&&!t.is_symlink()){
+            let candidate=entry.path().join("gather-profile.json");if Self::install(&candidate,&dest).is_ok(){return dest;}
+        }}}}dest
+    }
     pub fn load(path:&Path)->Result<Self>{
-        let data=fs::read(path).map_err(|_|fail("Chưa cài cấu hình tập kết nội bộ."))?;
+        let data=fs::read(path).map_err(|_|fail("Thiếu cấu hình tập kết HY1. Vào TÀI KHOẢN TẬP KẾT > NẠP CẤU HÌNH HY1 và chọn file gather-profile.json từ bản cũ."))?;
         if !format!("{:X}",Sha256::digest(&data)).eq_ignore_ascii_case(PROFILE_HASH){return Err(fail("Cấu hình tập kết không đúng phiên bản."));}
         let p:Self=serde_json::from_slice(&data).map_err(|_|fail("Cấu hình tập kết không hợp lệ."))?;
         p.validate()?;Ok(p)
@@ -99,7 +117,7 @@ struct Http(Client);
 impl Http{fn new()->Result<Self>{
     static CLIENT:std::sync::OnceLock<std::result::Result<Client,reqwest::Error>>=std::sync::OnceLock::new();
     CLIENT.get_or_init(||Client::builder().redirect(reqwest::redirect::Policy::none()).retry(reqwest::retry::never())
-        .timeout(Duration::from_secs(60)).pool_idle_timeout(Duration::from_secs(60)).user_agent("SupraEvenAgent/2.0.0").build()).as_ref().map(|c|Self(c.clone())).map_err(|_|fail("Không khởi tạo được kết nối tập kết."))
+        .timeout(Duration::from_secs(60)).pool_idle_timeout(Duration::from_secs(60)).user_agent("SupraHangChan/2.0.1").build()).as_ref().map(|c|Self(c.clone())).map_err(|_|fail("Không khởi tạo được kết nối tập kết."))
 }}
 impl Transport for Http{
     fn post(&self,url:Url,token:Option<&str>,body:Body)->Result<Response>{

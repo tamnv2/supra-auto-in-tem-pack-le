@@ -261,6 +261,10 @@ fn run_inner(views:&mut Views,so:&str,generation:u64,c:Arc<AtomicBool>,op:&mut i
         op.status("ĐANG KIỂM TRA SKU · Chưa in tem");
         while !scan.finished&&scan.failure.is_none(){still(views,generation,&c)?;scan.step(views.get(Page::Sku)?,&c)?;sleep_pump(60)?;}
         if !scan.finished||scan.total==0{return Err("Không hoàn tất kiểm tra SKU. Quét lại SO để thử lại; chưa gửi lệnh in.".into());}
+        let current_watch=store::read_watch(&root).map_err(storage)?;
+        let mut current_codes=current_watch.iter().map(|x|x.sku.clone()).collect::<Vec<_>>();
+        let mut initial_codes=scan.watched.clone();current_codes.sort();initial_codes.sort();
+        if current_codes!=initial_codes{return Err("Danh sách SKU đã thay đổi trong lúc kiểm tra. Quét lại SO để đối chiếu danh sách mới; chưa in tem.".into());}
         let names=scan.matches.iter().map(|m|(m.sku.clone(),m.product_name.clone())).collect::<Vec<_>>();
         // Reload before learning to avoid clobbering edits performed on another tab.
         watch=store::read_watch(&root).map_err(storage)?;
@@ -272,7 +276,9 @@ fn run_inner(views:&mut Views,so:&str,generation:u64,c:Arc<AtomicBool>,op:&mut i
         let heading=if can_print{"XÁC NHẬN SỐ KIỆN"}else if raw.contains('.')||raw.contains(','){"SỐ KIỆN THẬP PHÂN KHÔNG HỢP LỆ"}else{"SỐ KIỆN / PHẠM VI KHÔNG HỢP LỆ"};
         let instructions=if can_print{"Yêu cầu người lấy hàng đọc số kiện thực tế để đối chiếu.\nIn phiếu kiểm và rà soát lại đúng số kiện.\nĐúng: OK để in tem. Sai: Sửa lại số kiện."}else{"Vui lòng in phiếu kiểm và rà soát lại đúng số kiện để sửa kiện.\nPhần mềm không tự làm tròn hoặc in với số kiện không hợp lệ."};
         let data=Confirmation{heading:heading.into(),count:count.clone(),can_print,total_rows:scan.total,matches:scan.matches,instructions:instructions.into()};
-        let confirmed_at=loop{
+        let confirmed_at=if can_print&&workflow::auto_print(p.cartons(),scan.finished,data.matches.len()){
+            op.status("1 SKU · 1 KIỆN · Không có SKU cảnh báo · Tự động in tem");Some(now())
+        }else{loop{
             still(views,generation,&c)?;
             match op.confirm(&data){
                 Decision::Exit=>{op.status("ĐÃ THOÁT · Không gửi lệnh in");return Ok(());}
@@ -290,14 +296,17 @@ fn run_inner(views:&mut Views,so:&str,generation:u64,c:Arc<AtomicBool>,op:&mut i
                 },
                 Decision::Print=>{if !can_print{return Err("Số kiện/phạm vi WMS không hợp lệ. Không in.".into());}break Some(now());}
             }
-        };
+        }};
         let confirmed_at=match confirmed_at{Some(t)=>t,None=>continue};
         still(views,generation,&c)?;
         let readback=print_peek(views.get(Page::Print)?,so)?;
         if !readback.ok||!readback.status_valid||!readback.sku_known||!readback.dialog_open||!readback.printable()||readback.cartons()!=p.cartons(){
             return Err("WMS thay đổi sau khi xác nhận; dừng trước lệnh in.".into());
         }
-        still(views,generation,&c)?;op.status("ĐANG GỬI LỆNH IN · Không thao tác SO mới");
+        still(views,generation,&c)?;
+        let mut current_codes=store::read_watch(&root).map_err(storage)?.into_iter().map(|r|r.sku).collect::<Vec<_>>();current_codes.sort();
+        if current_codes!=initial_codes{return Err("Danh sách SKU vừa thay đổi. Quét lại SO trước khi in.".into());}
+        op.status("ĐANG GỬI LỆNH IN · Không thao tác SO mới");
         marker.mark()?;
         perform(views.get(Page::Print)?,"__supraTemChanV1","PRINT_LABEL",so,None)?;
         store.append_print(&PrintEntry{confirmed_at,so:so.into(),cartons:readback.finish}).map_err(|_|"Đã gửi lệnh in nhưng không lưu được lịch sử. Kiểm tra dữ liệu máy.".to_owned())?;
@@ -309,6 +318,6 @@ fn run_inner(views:&mut Views,so:&str,generation:u64,c:Arc<AtomicBool>,op:&mut i
 }
 #[cfg(test)]mod tests{use super::*;#[test]fn durable_review(){
     let d=tempfile::tempdir().unwrap();let m=ReviewMarker::new(d.path());assert!(!m.pending());m.mark().unwrap();assert!(ReviewMarker::new(d.path()).pending());assert!(m.mark().is_err());m.clear().unwrap();assert!(!m.pending());
-}#[test]fn invalid_print_range(){
-    let p:PrintPeek=serde_json::from_value(json!({"rangeValid":true,"fullRange":true,"skuCount":1,"begin":1,"finish":2,"total":2})).unwrap();assert!(!p.printable());
+}#[test]fn single_sku_multiple_cartons(){
+    let p:PrintPeek=serde_json::from_value(json!({"rangeValid":true,"fullRange":true,"skuCount":1,"begin":1,"finish":2,"total":2})).unwrap();assert!(p.printable());
 }}
