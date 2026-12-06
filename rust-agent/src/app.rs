@@ -43,7 +43,7 @@ struct App{
 }
 impl App{
     fn create(root:PathBuf,smoke:bool)->Result<Self>{
-        let hwnd=n::main_window(&format!("{PRODUCT_NAME} | 2.0.8"))?;
+        let hwnd=n::main_window(&format!("{PRODUCT_NAME} | 2.0.9"))?;
         let mut a=Self{hwnd,controls:HashMap::new(),page:WEB,web_visible:true,web_page:Page::Print,root,views:None,ready:None,busy:false,watch:vec![],startup:None,redirects:0,last_redirect:Instant::now()-Duration::from_secs(5),printer_stage:0,printer_started:None,smoke,aux_state:None};
         let mode=fs::read_to_string(a.root.join("ui-theme.txt")).ok().and_then(|v|v.trim().parse::<u16>().ok()).filter(|m|(245..=247).contains(m)).unwrap_or(THEME_AUTO);
         n::set_theme(a.hwnd,mode,Local::now().hour());a.compose()?;a.layout();a.refresh_accounts();a.refresh_watch();a.refresh_history();a.controls_state();Ok(a)
@@ -702,6 +702,17 @@ pub fn run()->Result<()>{
             let check=n::grid(d.hwnd,937,&[("SKU",160),("Tên",220)])?;n::grid_checkboxes(check);d.place(check,12,114,440,52);n::grid_rows(check,&[vec!["A".into(),"A".into()],vec!["B".into(),"B".into()]]);
             if n::grid_count(check)!=2||!n::grid_checked(check).is_empty(){return Err("UI_SMOKE_CHECKBOX_INITIAL".into());}
             n::grid_set_checked(check,1,true);if n::grid_checked(check)!=vec![1]{return Err("UI_SMOKE_CHECKBOX_SELECTION".into());}
+            // Same control ID and native widget as the correction dialog. Test
+            // both palettes, the grid background, and persistent checkbox state.
+            n::set_theme(app.hwnd,THEME_DARK,12);
+            if !n::grid_palette_matches(check)||!n::grid_palette_matches(app.h(HISTORY_GRID))||!n::grid_palette_matches(app.h(SKU_GRID)){return Err("UI_SMOKE_CHECKBOX_DARK_PALETTE".into());}
+            if n::grid_checked(check)!=vec![1]{return Err("UI_SMOKE_CHECKBOX_DARK_STATE".into());}
+            n::grid_set_checked(check,0,true);
+            if n::grid_checked(check)!=vec![0,1]{return Err("UI_SMOKE_CHECKBOX_DARK_MULTI".into());}
+            n::set_theme(app.hwnd,THEME_LIGHT,12);
+            if !n::grid_palette_matches(check)||n::grid_checked(check)!=vec![0,1]{return Err("UI_SMOKE_CHECKBOX_LIGHT_PALETTE".into());}
+            n::grid_set_checked(check,1,false);
+            if n::grid_checked(check)!=vec![0]{return Err("UI_SMOKE_CHECKBOX_LIGHT_STATE".into());}
             n::info(d.hwnd,"Kiểm tra thông báo","Dữ liệu giả lập");if !n::toast_active(){return Err("UI_SMOKE_TOAST".into());}n::dismiss_toast();drop(d);
             if web_smoke{
                 let env=browser::Environment::create(&app.root.join("synthetic-webview"))?;
