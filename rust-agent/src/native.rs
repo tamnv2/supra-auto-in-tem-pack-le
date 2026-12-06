@@ -2,10 +2,10 @@
 use std::{cell::{Cell,RefCell},collections::{HashMap,VecDeque},ffi::c_void,path::PathBuf,sync::{Arc,atomic::{AtomicBool,Ordering}}};
 use chrono::{Datelike,NaiveDate,Local};
 use windows::{core::{PCWSTR,PWSTR},Win32::{
-    Foundation::{HWND,HINSTANCE,WPARAM,LPARAM,LRESULT,RECT,COLORREF,SYSTEMTIME},
+    Foundation::{HWND,HINSTANCE,WPARAM,LPARAM,LRESULT,RECT,POINT,COLORREF,SYSTEMTIME},
     Graphics::Gdi::*,
     System::LibraryLoader::GetModuleHandleW,
-    UI::{WindowsAndMessaging::*,Controls::*,Controls::Dialogs::*,HiDpi::GetDpiForWindow,Input::KeyboardAndMouse::{EnableWindow,IsWindowEnabled,SetFocus,GetFocus,VK_RETURN,VK_ESCAPE}}
+    UI::{WindowsAndMessaging::*,Shell::{Shell_NotifyIconW,NOTIFYICONDATAW,NIF_MESSAGE,NIF_ICON,NIF_TIP,NIM_ADD,NIM_DELETE},Controls::*,Controls::Dialogs::*,HiDpi::GetDpiForWindow,Input::KeyboardAndMouse::{EnableWindow,IsWindowEnabled,SetFocus,GetFocus,VK_RETURN,VK_ESCAPE}}
 }};
 pub type Result<T>=std::result::Result<T,String>;
 pub const MAIN_CLASS:&str="SupraEvenAgentMainV2";
@@ -13,6 +13,8 @@ const MODAL_CLASS:&str="SupraEvenAgentDialogV2";
 pub const NAV_BASE:u16=100;pub const STOP:u16=203;pub const WEB_STOP:u16=225;
 pub const OK:u16=900;pub const BACK:u16=901;pub const EXIT:u16=902;pub const MODAL_LIST:u16=905;
 pub const SO:u16=200;pub const SKU_GRID:u16=310;pub const HISTORY_DATE:u16=320;
+const TRAY_MESSAGE:u32=WM_APP+20;
+const TRAY_OPEN:u16=740;const TRAY_EXIT:u16=741;const TRAY_FALLBACK_EXIT:usize=0x1fe0;
 pub const CORRECTION_OTHER:u16=936;pub const CORRECTION_REASON:u16=935;
 pub const COLOR_NAVY:u32=0x1a2b45;pub const COLOR_BG:u32=0xf7f9fc;pub const COLOR_BLUE:u32=0x1e66af;
 pub const COLOR_GREEN:u32=0x17844b;pub const COLOR_RED:u32=0xb13131;pub const COLOR_GRAY:u32=0x646e78;pub const COLOR_AMBER:u32=0xa65b09;
@@ -27,6 +29,10 @@ thread_local!{
     static CANCEL:RefCell<Option<Arc<AtomicBool>>>=const{RefCell::new(None)};
     static MODAL_RESULT:Cell<i32>=const{Cell::new(-1)};
     static ACTIVE_NAV:Cell<u16>=const{Cell::new(NAV_BASE)};
+    static ACTIVE_INFO:Cell<u16>=const{Cell::new(330)};
+    static TRAY_ACTIVE:Cell<bool>=const{Cell::new(false)};
+    static TASKBAR_CREATED:Cell<u32>=const{Cell::new(0)};
+    static FALLBACK_MENU:Cell<bool>=const{Cell::new(false)};
     static FONTS:RefCell<HashMap<(u32,i32,bool,bool),HFONT>>=RefCell::new(HashMap::new());
     static AUX:RefCell<Option<Box<dyn FnMut(u16)>>>=RefCell::new(None);
     static TOAST:Cell<HWND>=const{Cell::new(HWND(std::ptr::null_mut()))};
@@ -39,6 +45,7 @@ pub fn event()->Option<Event>{EVENTS.with(|q|q.borrow_mut().pop_front())}
 pub fn discard_commands(){EVENTS.with(|q|q.borrow_mut().retain(|e|!matches!(e,Event::Command(_))));}
 pub fn busy(v:bool,cancel:Option<Arc<AtomicBool>>){BUSY.with(|x|x.set(v));CANCEL.with(|x|*x.borrow_mut()=cancel);}
 pub fn active_nav(id:u16){ACTIVE_NAV.with(|x|x.set(id));}
+pub fn active_info(id:u16){ACTIVE_INFO.with(|x|x.set(id));}
 pub fn auxiliary(handler:Option<Box<dyn FnMut(u16)>>){AUX.with(|a|*a.borrow_mut()=handler);}
 fn dispatch_aux(id:u16){
     let handler=AUX.with(|a|a.borrow_mut().take());
@@ -110,6 +117,68 @@ pub fn main_window(title:&str)->Result<HWND>{
     unsafe{CreateWindowExW(WINDOW_EX_STYLE(0),PCWSTR(c.as_ptr()),PCWSTR(t.as_ptr()),WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN|WS_CLIPSIBLINGS,
         CW_USEDEFAULT,CW_USEDEFAULT,1380,850,None,None,Some(instance()?),None).map_err(failure)}
 }
+fn tray_data(hwnd:HWND)->NOTIFYICONDATAW{
+    NOTIFYICONDATAW{cbSize:std::mem::size_of::<NOTIFYICONDATAW>() as u32,hWnd:hwnd,uID:1,..Default::default()}
+}
+fn tray_fallback(hwnd:HWND,on:bool){
+    if FALLBACK_MENU.with(|v|v.get())==on{return;}
+    unsafe{
+        let menu=GetSystemMenu(hwnd,false);
+        if menu.0.is_null(){return;}
+        if on{let t=wide("Thoát (khay không khả dụng)");if AppendMenuW(menu,MF_STRING,TRAY_FALLBACK_EXIT,PCWSTR(t.as_ptr())).is_ok(){FALLBACK_MENU.with(|v|v.set(true));}}
+        else{let _=DeleteMenu(menu,TRAY_FALLBACK_EXIT as u32,MF_BYCOMMAND);FALLBACK_MENU.with(|v|v.set(false));}
+    }
+}
+pub fn tray_install(hwnd:HWND)->bool{
+    if TRAY_ACTIVE.with(|v|v.get()){return true;}
+    let registered=wide("TaskbarCreated");
+    TASKBAR_CREATED.with(|v|v.set(unsafe{RegisterWindowMessageW(PCWSTR(registered.as_ptr()))}));
+    let mut data=tray_data(hwnd);
+    let icon=instance().ok().and_then(|i|unsafe{LoadIconW(Some(i),PCWSTR(1usize as *const u16)).ok()});
+    let Some(icon)=icon else{tray_fallback(hwnd,true);return false;};
+    data.uFlags=NIF_MESSAGE|NIF_ICON|NIF_TIP;data.uCallbackMessage=TRAY_MESSAGE;data.hIcon=icon;
+    let title=wide("Hỗ trợ nghiệp vụ hàng chẵn");
+    let len=title.len().min(data.szTip.len());data.szTip[..len].copy_from_slice(&title[..len]);
+    let ok=unsafe{Shell_NotifyIconW(NIM_ADD,&data)}.as_bool();
+    TRAY_ACTIVE.with(|v|v.set(ok));tray_fallback(hwnd,!ok);ok
+}
+pub fn tray_remove(hwnd:HWND){
+    if TRAY_ACTIVE.with(|v|v.replace(false)){let data=tray_data(hwnd);unsafe{let _=Shell_NotifyIconW(NIM_DELETE,&data);}}
+}
+pub fn tray_restore(hwnd:HWND){
+    unsafe{
+        let _=ShowWindow(hwnd,if IsIconic(hwnd).as_bool(){SW_RESTORE}else{SW_SHOW});
+        if IsWindowEnabled(hwnd).as_bool(){let _=SetForegroundWindow(hwnd);}
+        else{let popup=GetLastActivePopup(hwnd);if popup!=hwnd&&!popup.0.is_null(){let _=ShowWindow(popup,SW_SHOW);let _=SetForegroundWindow(popup);}}
+    }
+}
+fn tray_hide(hwnd:HWND){
+    if tray_install(hwnd){unsafe{let _=ShowWindow(hwnd,SW_HIDE);}}
+    else{unsafe{let _=ShowWindow(hwnd,SW_MINIMIZE);}warn(hwnd,"Khay hệ thống","Không tạo được icon khay. Dùng menu hệ thống trên thanh tác vụ để mở hoặc chọn Thoát.");}
+}
+fn tray_exit(hwnd:HWND){
+    if BUSY.with(|v|v.get())||!unsafe{IsWindowEnabled(hwnd)}.as_bool(){
+        tray_restore(hwnd);warn(hwnd,"Đang xử lý","Hoàn tất hoặc dừng nghiệp vụ an toàn trước khi thoát ứng dụng.");return;
+    }
+    enqueue(Event::Close);
+}
+fn tray_menu(hwnd:HWND){
+    unsafe{
+        let Ok(menu)=CreatePopupMenu()else{return;};
+        let open=wide("Mở phần mềm");let exit=wide("Thoát");
+        let _=AppendMenuW(menu,MF_STRING,TRAY_OPEN as usize,PCWSTR(open.as_ptr()));
+        let _=AppendMenuW(menu,MF_SEPARATOR,0,PCWSTR::null());
+        let _=AppendMenuW(menu,MF_STRING,TRAY_EXIT as usize,PCWSTR(exit.as_ptr()));
+        let mut p=POINT::default();
+        if GetCursorPos(&mut p).is_ok(){
+            let _=SetForegroundWindow(hwnd);
+            let command=TrackPopupMenu(menu,TPM_RIGHTBUTTON|TPM_RETURNCMD,p.x,p.y,0,hwnd,None).0 as u16;
+            match command{TRAY_OPEN=>tray_restore(hwnd),TRAY_EXIT=>tray_exit(hwnd),_=>{}}
+        }
+        let _=DestroyMenu(menu);
+        let _=PostMessageW(Some(hwnd),WM_NULL,WPARAM(0),LPARAM(0));
+    }
+}
 pub fn window_size(hwnd:HWND)->(i32,i32){let mut r=RECT::default();unsafe{let _=GetClientRect(hwnd,&mut r);}(r.right.max(0),r.bottom.max(0))}
 pub fn scale(hwnd:HWND,n:i32)->i32{let dpi=unsafe{GetDpiForWindow(hwnd)}.max(96);((n as i64*dpi as i64+48)/96) as i32}
 // Native single-line EDIT does not expose a vertical-alignment style.
@@ -146,6 +215,7 @@ pub fn enable(hwnd:HWND,on:bool){unsafe{if let Some(frame)=edit_frame(hwnd){let 
 pub fn focus(hwnd:HWND){unsafe{let _=SetFocus(Some(hwnd));}}
 pub fn invalidate(hwnd:HWND){unsafe{let _=InvalidateRect(Some(hwnd),None,true);}}
 pub fn set_text(hwnd:HWND,text:&str){let w=wide(text);unsafe{let _=SetWindowTextW(hwnd,PCWSTR(w.as_ptr()));}invalidate(hwnd);}
+pub fn document_start(hwnd:HWND){send(hwnd,EM_SETSEL,0,0);send(hwnd,EM_SCROLLCARET,0,0);}
 pub fn get_text(hwnd:HWND)->String{unsafe{let n=GetWindowTextLengthW(hwnd).max(0) as usize;let mut w=vec![0;n+1];let got=GetWindowTextW(hwnd,&mut w).max(0) as usize;String::from_utf16_lossy(&w[..got])}}
 pub fn send(hwnd:HWND,msg:u32,w:usize,l:isize)->isize{unsafe{SendMessageW(hwnd,msg,Some(WPARAM(w)),Some(LPARAM(l))).0}}
 fn font_handle(dpi:u32,pt:i32,bold:bool)->HFONT{font_face(dpi,pt,bold,false)}
@@ -212,6 +282,7 @@ pub fn grid(parent:HWND,id:u16,headers:&[(&str,i32)])->Result<HWND>{
         if send(h,LVM_INSERTCOLUMNW,i,&c as *const _ as isize)<0{return Err("Không tạo được cột bảng.".into());}
     }Ok(h)
 }
+pub fn grid_header_font(h:HWND){let header=HWND(send(h,LVM_GETHEADER,0,0) as *mut c_void);if !header.0.is_null(){font(header,11,true);}}
 pub fn grid_widths(h:HWND,widths:&[i32]){for (i,w) in widths.iter().enumerate(){send(h,LVM_SETCOLUMNWIDTH,i,(*w).max(24) as isize);}}
 pub fn grid_rows(h:HWND,rows:&[Vec<String>]){
     send(h,WM_SETREDRAW,0,0);send(h,LVM_DELETEALLITEMS,0,0);
@@ -303,6 +374,7 @@ fn action_color(id:u16,text:&str)->u32{
 fn action_icon(id:u16,text:&str)->Option<char>{
     let code=match id{
         100=>0xe8a5,101=>0xe774,102=>0xe713,104=>0xe7ba,106=>0xe946,
+        330=>0xe8d4,331=>0xe72e,332=>0xe8b7,333=>0xe774,334=>0xe946,
         201|220=>if text.contains("ẨN"){0xed1a}else{0xe8a7},
         202|205|224|OK=>0xe73e,203|225=>0xe71a,
         204|322=>0xe896,221=>0xe749,222|302=>0xe70f,223=>0xe8a9,
@@ -349,8 +421,9 @@ fn common_proc(_hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->Option<LRESULT>{
             let id=d.CtlID as u16;
             if id==190||id>=1000||(910..999).contains(&id){draw_label(d,id);return Some(LRESULT(1));}
             let disabled=(d.itemState.0&ODS_DISABLED.0)!=0;
-            let nav=(NAV_BASE..NAV_BASE+7).contains(&id);
-            let chosen=ACTIVE_NAV.with(|x|x.get()==id);
+            let main_nav=(NAV_BASE..NAV_BASE+7).contains(&id);
+            let info_nav=(330..335).contains(&id);let nav=main_nav||info_nav;
+            let chosen=if info_nav{ACTIVE_INFO.with(|x|x.get()==id)}else{ACTIVE_NAV.with(|x|x.get()==id)};
             let ready_badge=id==202&&disabled&&get_text(d.hwndItem)=="SUPRA ĐÃ SẴN SÀNG";
             let caption=get_text(d.hwndItem);
             let base=if ready_badge{COLOR_GREEN}else if disabled{0xd8dce2}else if nav{if chosen{COLOR_NAVY}else{0xe7edf5}}else{action_color(id,&caption)};
@@ -360,7 +433,7 @@ fn common_proc(_hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->Option<LRESULT>{
                 let brush=CreateSolidBrush(color(base));FillRect(d.hDC,&d.rcItem,brush);let _=DeleteObject(HGDIOBJ(brush.0));
                 SetBkMode(d.hDC,TRANSPARENT);SetTextColor(d.hDC,color(text_color));
                 let dpi=GetDpiForWindow(d.hwndItem).max(96);
-                let f=font_handle(dpi,10,true);let previous=SelectObject(d.hDC,HGDIOBJ(f.0));
+                let f=font_handle(dpi,if main_nav{12}else if info_nav{11}else{10},true);let previous=SelectObject(d.hDC,HGDIOBJ(f.0));
                 let mut text=wide(&caption);let mut rect=d.rcItem;
                 let pad=scale(d.hwndItem,5);rect.left+=pad;rect.right-=pad;
                 if let Some(glyph)=action_icon(id,&caption){
@@ -391,8 +464,11 @@ fn common_proc(_hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->Option<LRESULT>{
     }
 }
 unsafe extern "system" fn main_proc(hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->LRESULT{
+    if msg!=0&&TASKBAR_CREATED.with(|v|v.get()==msg){TRAY_ACTIVE.with(|v|v.set(false));if !tray_install(hwnd)&&!visible(hwnd){let _=ShowWindow(hwnd,SW_MINIMIZE);}return LRESULT(0);}
     if let Some(r)=common_proc(hwnd,msg,w,l){return r;}
     match msg{
+        TRAY_MESSAGE=>{match l.0 as u32{WM_LBUTTONUP|WM_LBUTTONDBLCLK=>tray_restore(hwnd),WM_RBUTTONUP|WM_CONTEXTMENU=>tray_menu(hwnd),_=>{}}LRESULT(0)}
+        WM_SYSCOMMAND if w.0&0xfff0==TRAY_FALLBACK_EXIT&&!TRAY_ACTIVE.with(|v|v.get())=>{tray_exit(hwnd);LRESULT(0)}
         WM_COMMAND=>{
             let id=(w.0&0xffff) as u16;let code=(w.0>>16)&0xffff;
             if code==0{
@@ -418,11 +494,8 @@ unsafe extern "system" fn main_proc(hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->LRESUL
         }
         WM_TIMER=>{if w.0==99{close_toast(hwnd);}else{enqueue(Event::Tick(w.0));}LRESULT(0)}
         WM_APP=>{enqueue(Event::Tick(3));LRESULT(0)}
-        WM_CLOSE=>{
-            if BUSY.with(|b|b.get()){warn(hwnd,"Đang xử lý","Đang thực hiện nghiệp vụ. Không được đóng ứng dụng giữa thao tác.");}
-            else{enqueue(Event::Close);}LRESULT(0)
-        }
-        WM_DESTROY=>{close_toast(hwnd);unsafe{PostQuitMessage(0);}LRESULT(0)}
+        WM_CLOSE=>{tray_hide(hwnd);LRESULT(0)}
+        WM_DESTROY=>{tray_remove(hwnd);close_toast(hwnd);unsafe{PostQuitMessage(0);}LRESULT(0)}
         _=>unsafe{DefWindowProcW(hwnd,msg,w,l)}
     }
 }

@@ -19,7 +19,15 @@ const HY_USER:u16=270;const HY_PASS:u16=271;const HY_SAVE:u16=272;const HY_CLEAR
 const CLIENT_USER:u16=280;const CLIENT_PASS:u16=281;const CLIENT_SAVE:u16=282;const CLIENT_CLEAR:u16=283;const ACTIVATE:u16=284;
 const SKU_ADD:u16=301;const SKU_EDIT:u16=302;const SKU_DELETE:u16=303;const SKU_GRID:u16=310;const HISTORY_DATE:u16=320;const HISTORY_FOLDER:u16=321;const HISTORY_EXPORT:u16=322;const HISTORY_GRID:u16=323;
 const SO_LABEL:u16=1001;const STATE:u16=1003;const ACCOUNTS_TITLE:u16=1005;
-const INFO_TITLE:u16=1010;const INFO_PURPOSE:u16=1011;const INFO_PRIVACY:u16=1012;const INFO_RECORDS:u16=1013;const INFO_SESSION:u16=1014;const INFO_SUPPORT:u16=1015;const INFO_NOTE:u16=1016;
+const INFO_TITLE:u16=1010;const INFO_SECTION:u16=1011;const INFO_NOTE:u16=1016;const INFO_BODY:u16=335;
+const INFO_FIRST:u16=330;
+const INFO_SECTIONS:[(&str,&str,&str);5]=[
+("Mục đích & cam kết","01. MỤC ĐÍCH VÀ CAM KẾT PHI THƯƠNG MẠI","Hỗ trợ nghiệp vụ hàng chẵn là sáng kiến cá nhân của tamnv2 – Pick Pack 1291, hình thành từ nhu cầu thực tế trong công việc. Công cụ hướng tới giảm thao tác lặp lại, hỗ trợ đối chiếu thông tin SO, SKU, số kiện và chuẩn hóa lịch sử nghiệp vụ. Phần mềm không thay thế WMS, quy trình kiểm soát hoặc trách nhiệm xác nhận của người vận hành.\r\n\r\nPhần mềm được cung cấp hoàn toàn miễn phí, không nhằm mục đích thương mại, không thu phí sử dụng, không quảng cáo, không bán dữ liệu và không yêu cầu mua gói dịch vụ. Việc phát triển xuất phát từ tinh thần chủ động cải tiến công việc, không nhằm trục lợi cá nhân hoặc tạo lợi ích tài chính từ người dùng.\r\n\r\nĐây là công cụ hỗ trợ độc lập, không phải sản phẩm chính thức của doanh nghiệp hay nhà cung cấp WMS. Việc sử dụng cần phù hợp phạm vi được doanh nghiệp cho phép và không làm thay đổi chính sách quản trị, phân quyền hoặc quy trình nghiệp vụ hiện hành."),
+("Bảo mật & riêng tư","02. BẢO MẬT VÀ QUYỀN RIÊNG TƯ","Ứng dụng không tích hợp cơ chế ghi hình màn hình, theo dõi hoạt động cá nhân, thu thập nhật ký kỹ thuật từ người dùng, quảng cáo hoặc gửi telemetry về người phát triển. Không có dịch vụ cloud riêng để nhận dữ liệu nghiệp vụ. Mã nguồn được công khai trên GitHub để có thể đối chiếu cách hoạt động; dữ liệu thực tế của kho và thông tin xác thực không được đưa vào mã nguồn công khai.\r\n\r\nThông tin tài khoản tập kết và phiên được bảo vệ bằng cơ chế DPAPI của Windows tại máy. Công cụ không đọc hoặc xuất mật khẩu đã lưu trong trình duyệt. WebView2 sử dụng hồ sơ trình duyệt riêng; người sử dụng có thể chủ động xóa dữ liệu trình duyệt trong Cài đặt. Cấu hình kết nối HY1 nhúng trong bản phát hành không phải bí mật xác thực và không chứa mật khẩu, token hoặc client secret.\r\n\r\nKhông có biện pháp bảo mật nào tuyệt đối: người dùng cần bảo vệ tài khoản Windows, không chia sẻ thông tin đăng nhập, không sao chép dữ liệu nghiệp vụ ra ngoài phạm vi cho phép và tuân thủ chính sách bảo mật của doanh nghiệp."),
+("Dữ liệu nghiệp vụ","03. DỮ LIỆU NGHIỆP VỤ VÀ LƯU TRỮ","Ứng dụng chỉ lưu tại máy những dữ liệu cần thiết để phục vụ chức năng đã công bố: lịch sử in tem (SO, số kiện, thời điểm ghi nhận), lịch sử sửa kiện (số kiện trước và sau, SKU ảnh hưởng, lý do), danh sách SKU cần kiểm tra, cài đặt và thông tin xác thực tập kết đã được bảo vệ. Thư mục nghiệp vụ nằm trong LocalAppData của tài khoản Windows.\r\n\r\nLịch sử được dùng để tra cứu, đối chiếu và xuất báo cáo Excel khi người dùng chủ động yêu cầu. Không tự động gửi các báo cáo hoặc dữ liệu đã lưu cho người phát triển. Dữ liệu trình duyệt, dữ liệu nghiệp vụ và phiên tập kết được quản lý riêng; xóa dữ liệu trình duyệt không xóa lịch sử in tem hoặc sửa kiện.\r\n\r\nLịch sử in phản ánh việc phần mềm ghi nhận lệnh nghiệp vụ, không phải chứng nhận tem đã in thành công trên máy in vật lý. Người sử dụng chịu trách nhiệm kiểm tra kết quả thực tế, lưu trữ và chia sẻ báo cáo đúng quy định. Nên sao lưu dữ liệu nghiệp vụ khi ứng dụng đã đóng trước khi nâng cấp."),
+("Kết nối & tài khoản","04. KẾT NỐI, TÀI KHOẢN VÀ PHIÊN LÀM VIỆC","Ứng dụng sử dụng WebView2 để thao tác trên WMS và kết nối API tập kết HY1 khi nghiệp vụ yêu cầu. Các kết nối này phục vụ trực tiếp công việc; phần mềm không có máy chủ riêng để đồng bộ dữ liệu, không tự gọi dịch vụ quảng cáo và không tự cập nhật. Bản phát hành được người dùng tải chủ động từ GitHub. Thành phần Windows/WebView2 và hệ thống WMS chịu chính sách riêng của nhà cung cấp và doanh nghiệp.\r\n\r\nNgười dùng đăng nhập bằng tài khoản được cấp hợp lệ, tự xác nhận máy in và chịu trách nhiệm về quyền truy cập của mình. Công cụ không cấp thêm quyền, không yêu cầu quyền quản trị Windows và không được sử dụng để vượt qua chính sách kiểm soát truy cập. Phiên tập kết được duy trì theo cơ chế đã lưu; chỉ đăng xuất theo yêu cầu hoặc khi hệ thống thu hồi phiên.\r\n\r\nNút X thu ứng dụng xuống khay hệ thống, giữ nguyên phiên và dữ liệu đang xử lý. Mở lại từ biểu tượng khay; chọn Thoát ở menu chuột phải để kết thúc khi không có nghiệp vụ đang chạy."),
+("Minh bạch & hỗ trợ","05. MINH BẠCH, GIỚI HẠN VÀ HỖ TRỢ","Mã nguồn và các bản phát hành được công khai tại github.com/tamnv2/supra-auto-in-tem-pack-le. Mỗi bản phát hành có phiên bản và mã SHA256 để đối chiếu tính toàn vẹn. Việc công khai nhằm giúp người sử dụng và người quản lý hiểu chức năng, phạm vi xử lý và thay đổi qua từng phiên bản. Không công khai thông tin xác thực hoặc dữ liệu thực tế của người dùng.\r\n\r\nCông cụ được phát triển trên cơ sở hỗ trợ công việc, không phải cam kết dịch vụ thương mại hay bảo đảm vận hành không lỗi. Kiểm thử tự động sử dụng dữ liệu giả lập; kết quả thực tế phụ thuộc WMS, mạng, máy in và môi trường Windows. Khi lệnh chưa được xác minh, phần mềm yêu cầu đối chiếu trực tiếp thay vì tự gửi lại.\r\n\r\nMọi góp ý về giao diện, hiệu năng, bảo mật và nghiệp vụ đều được tiếp nhận nhằm cải thiện công cụ. Nếu phát hiện sai lệch, cần dừng thao tác, kiểm tra WMS và thông báo cho người phát triển; không gửi mật khẩu, token hoặc dữ liệu nội bộ lên kênh công khai.\r\n\r\nPhát triển hệ thống - tamnv2 Pick Pack 1291")
+];
 const SETTINGS_TITLE:u16=1020;const SETTINGS_NOTE:u16=1021;
 const HY_TITLE:u16=1030;const HY_USER_L:u16=1031;const HY_PASS_L:u16=1032;const HY_NOTE:u16=1033;const HY_STATE:u16=1034;const HY_SESSION:u16=1035;
 const CLIENT_TITLE:u16=1040;const CLIENT_USER_L:u16=1041;const CLIENT_PASS_L:u16=1042;const CLIENT_NOTE:u16=1043;const CLIENT_STATE:u16=1044;const CLIENT_ACTIVATION:u16=1045;
@@ -34,7 +42,7 @@ struct App{
 }
 impl App{
     fn create(root:PathBuf,smoke:bool)->Result<Self>{
-        let hwnd=n::main_window(&format!("{PRODUCT_NAME} | 2.0.4"))?;
+        let hwnd=n::main_window(&format!("{PRODUCT_NAME} | 2.0.5"))?;
         let mut a=Self{hwnd,controls:HashMap::new(),page:WEB,web_visible:true,web_page:Page::Print,root,views:None,ready:None,busy:false,watch:vec![],startup:None,redirects:0,last_redirect:Instant::now()-Duration::from_secs(5),smoke,aux_state:None};
         a.compose()?;a.layout();a.refresh_accounts();a.refresh_watch();a.refresh_history();a.controls_state();Ok(a)
     }
@@ -53,32 +61,31 @@ impl App{
         for (id,text) in [(SHOW,"ẨN TRÌNH DUYỆT"),(READY,"SUPRA SẴN SÀNG"),(STOP,"DỪNG IN TEM"),(EXPORT_CORRECTION,"XUẤT BÁO CÁO SỬA KIỆN"),(REVIEW,"ĐÃ KIỂM TRA WMS · MỞ KHÓA")]{self.b(Some(EVEN),id,text)?;}
         for (id,text) in [(WEB_PRINT,"WMS · KIỆN HÀNG"),(WEB_CORRECTION,"WMS · SỬA KIỆN"),(WEB_SKU,"WMS · THÔNG TIN CHÍNH"),(WEB_HIDE,"ẨN TRÌNH DUYỆT"),(WEB_DONE,"ĐÃ SỬA XONG · KIỂM TRA LẠI SO"),(WEB_STOP,"DỪNG THIẾT LẬP")]{self.b(Some(WEB),id,text)?;}
         for id in WEB_PARENTS{let h=n::browser_parent(self.hwnd,id)?;self.insert(id,Some(WEB),h,10,false);}
-        self.l(Some(INFO),INFO_TITLE,"THÔNG TIN VÀ BẢO MẬT PHẦN MỀM",17,true,false)?;
+        self.l(Some(INFO),INFO_TITLE,"THÔNG TIN VÀ BẢO MẬT PHẦN MỀM",21,true,false)?;
         let h=n::checkbox(self.hwnd,"Tự chạy khi đăng nhập Windows",AUTOSTART)?;self.insert(AUTOSTART,Some(SETTINGS),h,11,true);
         self.b(Some(SETTINGS),CLEAR_BROWSER,"XÓA DỮ LIỆU TRÌNH DUYỆT")?;
         self.l(Some(SETTINGS),INFO_NOTE,"Xóa dữ liệu trình duyệt sẽ đăng xuất WMS và xóa mật khẩu WebView2 đã lưu. Lịch sử in tem, sửa kiện và tài khoản tập kết độc lập được giữ nguyên.",10,false,false)?;
-        self.l(Some(INFO),INFO_PURPOSE,"MỤC ĐÍCH SỬ DỤNG\nHỗ trợ nghiệp vụ hàng chẵn, hoàn toàn phi lợi nhuận, không thu phí. Công cụ độc lập, không phải phần mềm chính thức của nhà cung cấp WMS.",11,false,false)?;
-        self.l(Some(INFO),INFO_PRIVACY,"BẢO MẬT VÀ QUYỀN RIÊNG TƯ\nKhông ghi hình, không thu thập nhật ký kỹ thuật, không theo dõi người dùng, không tự gửi dữ liệu về người phát triển.",11,false,false)?;
-        self.l(Some(INFO),INFO_RECORDS,"DỮ LIỆU NGHIỆP VỤ\nChỉ lưu lịch sử in tem, sửa kiện, danh sách SKU và cài đặt cần thiết tại máy. Xuất Excel do người dùng chủ động thực hiện.",11,false,false)?;
-        self.l(Some(INFO),INFO_SESSION,"KẾT NỐI VÀ TÀI KHOẢN\nWebView2 truy cập WMS và API tập kết HY1 cần mạng. Tài khoản do người dùng cung cấp được mã hóa tại máy; không đọc hoặc xuất mật khẩu trình duyệt.",11,false,false)?;
-        self.l(Some(INFO),INFO_SUPPORT,&format!("HỖ TRỢ\nKhông tự cập nhật hoặc gọi dịch vụ cloud riêng. Sử dụng trong phạm vi doanh nghiệp cho phép. Nếu có bất kỳ vấn đề gì, xin liên hệ ngay người phát triển để xử lý.\n{CREDIT}"),11,false,false)?;
-        self.l(Some(SETTINGS),SETTINGS_TITLE,"CÀI ĐẶT CHUNG",15,true,false)?;
-        self.l(Some(SETTINGS),ACCOUNTS_TITLE,"TÀI KHOẢN TẬP KẾT",15,true,false)?;
+        for (i,(name,_,_)) in INFO_SECTIONS.iter().enumerate(){self.b(Some(INFO),INFO_FIRST+i as u16,name)?;}
+        self.l(Some(INFO),INFO_SECTION,INFO_SECTIONS[0].1,18,true,false)?;
+        self.e(INFO,INFO_BODY,INFO_SECTIONS[0].2,12,ES_READONLY as u32|ES_MULTILINE as u32|ES_AUTOVSCROLL as u32|WS_VSCROLL.0,0)?;
+        n::active_info(INFO_FIRST);
+        self.l(Some(SETTINGS),SETTINGS_TITLE,"CÀI ĐẶT CHUNG",18,true,false)?;
+        self.l(Some(SETTINGS),ACCOUNTS_TITLE,"TÀI KHOẢN TẬP KẾT",18,true,false)?;
         self.l(Some(SETTINGS),SETTINGS_NOTE,"Thiết lập máy in trực tiếp trên WMS, sau đó xác nhận SUPRA SẴN SÀNG.",11,false,false)?;
         self.l(Some(SETTINGS),PROFILE_STATE,"",10,false,false)?;
         self.l(Some(WEB),WEB_BUSY,"ĐANG THỰC HIỆN NGHIỆP VỤ WMS · Chờ hoàn tất hoặc bấm DỪNG IN TEM để thao tác trực tiếp trình duyệt.",14,true,true)?;
-        for (id,text,pt,bold) in [(HY_TITLE,"Kho HY1",16,true),(HY_USER_L,"Tên đăng nhập",10,false),(HY_PASS_L,"Mật khẩu",10,false),(HY_NOTE,"Để trống mật khẩu nếu giữ nguyên tài khoản đã lưu.",10,false),(HY_STATE,"Chưa lưu tài khoản.",10,false),(HY_SESSION,"Chưa có phiên tập kết HY1",10,true),(CLIENT_TITLE,"Xác thực tập kết",16,true),(CLIENT_USER_L,"Định danh client được cấp",10,false),(CLIENT_PASS_L,"OAuth client secret",10,false),(CLIENT_NOTE,"Để trống mật khẩu nếu giữ nguyên tài khoản đã lưu.",10,false),(CLIENT_STATE,"Chưa lưu tài khoản.",10,false),(CLIENT_ACTIVATION,"Chưa kích hoạt máy.",10,true)]{self.l(Some(SETTINGS),id,text,pt,bold,false)?;}
+        for (id,text,pt,bold) in [(HY_TITLE,"Kho HY1",18,true),(HY_USER_L,"Tên đăng nhập",10,false),(HY_PASS_L,"Mật khẩu",10,false),(HY_NOTE,"Để trống mật khẩu nếu giữ nguyên tài khoản đã lưu.",10,false),(HY_STATE,"Chưa lưu tài khoản.",10,false),(HY_SESSION,"Chưa có phiên tập kết HY1",10,true),(CLIENT_TITLE,"Xác thực tập kết",18,true),(CLIENT_USER_L,"Định danh client được cấp",10,false),(CLIENT_PASS_L,"OAuth client secret",10,false),(CLIENT_NOTE,"Để trống mật khẩu nếu giữ nguyên tài khoản đã lưu.",10,false),(CLIENT_STATE,"Chưa lưu tài khoản.",10,false),(CLIENT_ACTIVATION,"Chưa kích hoạt máy.",10,true)]{self.l(Some(SETTINGS),id,text,pt,bold,false)?;}
         self.e(SETTINGS,HY_USER,"",11,0,256)?;self.e(SETTINGS,HY_PASS,"",11,ES_PASSWORD as u32,512)?;
         self.e(SETTINGS,CLIENT_USER,"",11,0,256)?;self.e(SETTINGS,CLIENT_PASS,"",11,ES_PASSWORD as u32,512)?;
         for (id,text) in [(HY_SAVE,"Lưu tài khoản"),(HY_CLEAR,"Xóa tài khoản"),(HY_LOGIN,"Đăng nhập / Kiểm tra"),(HY_LOGOUT,"Đăng xuất"),(CLIENT_SAVE,"Lưu tài khoản"),(CLIENT_CLEAR,"Xóa tài khoản"),(ACTIVATE,"Kích hoạt máy")]{self.b(Some(SETTINGS),id,text)?;}
-        self.l(Some(SKU),SKU_TITLE,"SKU CẦN KIỂM TRA",17,true,false)?;
+        self.l(Some(SKU),SKU_TITLE,"SKU CẦN KIỂM TRA",20,true,false)?;
         for (id,text) in [(SKU_ADD,"THÊM"),(SKU_EDIT,"SỬA"),(SKU_DELETE,"XÓA")]{self.b(Some(SKU),id,text)?;}
         self.l(Some(SKU),SKU_STATE,"Danh sách lưu trên máy này.",10,false,false)?;
         let h=n::grid(self.hwnd,SKU_GRID,&[("STT",70),("SKU",170),("Tên sản phẩm",360),("Thời gian thêm",200),("Sửa lần cuối",200)])?;self.insert(SKU_GRID,Some(SKU),h,10,false);
-        self.l(Some(EVEN),HISTORY_TITLE,"LỊCH SỬ IN TEM",15,true,false)?;
+        self.l(Some(EVEN),HISTORY_TITLE,"LỊCH SỬ IN TEM",19,true,false)?;
         self.l(Some(EVEN),HISTORY_DATE_L,"Ngày in",11,false,false)?;
         let h=n::date(self.hwnd,HISTORY_DATE)?;self.insert(HISTORY_DATE,Some(EVEN),h,11,false);
-        self.b(Some(EVEN),HISTORY_FOLDER,"MỞ THƯ MỤC LƯU TRỮ")?;self.b(Some(EVEN),HISTORY_EXPORT,"XUẤT EXCEL")?;
+        self.b(Some(EVEN),HISTORY_FOLDER,"MỞ THƯ MỤC LƯU TRỮ")?;self.b(Some(EVEN),HISTORY_EXPORT,"XUẤT EXCEL LỊCH SỬ")?;
         self.l(Some(EVEN),HISTORY_STATE,"",10,false,false)?;
         let h=n::grid(self.hwnd,HISTORY_GRID,&[("STT",90),("Ngày",200),("Giờ in",190),("SO",350),("Số kiện",170)])?;self.insert(HISTORY_GRID,Some(EVEN),h,10,false);
         if !self.smoke{n::set_checked(self.h(AUTOSTART),auto_enabled());}
@@ -109,7 +116,7 @@ impl App{
         self.rect(SO,pad+s(100),s(63),body-s(100)-ready_w-gap,s(48));
         self.rect(READY,w-pad-ready_w,s(63),ready_w,s(48));
         let review=ReviewMarker::new(&self.root).pending();
-        let actions=if review{vec![SHOW,STOP,EXPORT_CORRECTION,REVIEW]}else{vec![SHOW,STOP,EXPORT_CORRECTION]};
+        let actions=if review{vec![STOP,SHOW,REVIEW,EXPORT_CORRECTION]}else{vec![STOP,SHOW,EXPORT_CORRECTION]};
         let bw=(body-gap*(actions.len() as i32-1))/actions.len() as i32;
         for (i,id) in actions.iter().enumerate(){let x=pad+i as i32*(bw+gap);self.rect(*id,x,s(121),if i+1==actions.len(){w-pad-x}else{bw},s(42));}
         self.rect(STATE,pad,s(173),body,s(50));
@@ -117,8 +124,8 @@ impl App{
         let toolbar_y=s(282);
         self.rect(HISTORY_DATE_L,pad,toolbar_y,s(68),s(36));
         self.rect(HISTORY_DATE,pad+s(76),toolbar_y,s(160),s(36));
-        self.rect(HISTORY_EXPORT,w-pad-s(135),toolbar_y,s(135),s(36));
-        self.rect(HISTORY_FOLDER,w-pad-s(135)-gap-s(232),toolbar_y,s(232),s(36));
+        self.rect(HISTORY_EXPORT,w-pad-s(205),toolbar_y,s(205),s(36));
+        self.rect(HISTORY_FOLDER,w-pad-s(205)-gap-s(232),toolbar_y,s(232),s(36));
         let history_error=!n::get_text(self.h(HISTORY_STATE)).is_empty();
         let grid_y=if history_error{s(352)}else{s(326)};
         self.rect(HISTORY_STATE,pad,s(322),body,s(26));
@@ -135,10 +142,10 @@ impl App{
         self.rect(INFO_TITLE,pad,top,body,s(48));
         self.rect(AUTOSTART,pad,s(100),body/2-gap,s(36));self.rect(CLEAR_BROWSER,w-pad-s(285),s(100),s(285),s(36));
         self.rect(SETTINGS_NOTE,pad,s(142),body,s(26));self.rect(INFO_NOTE,pad,s(170),body,s(46));
-        let half=(body-gap)/2;let row=((bottom-s(125))/3).max(s(92));
-        for (i,id) in [INFO_PURPOSE,INFO_PRIVACY,INFO_RECORDS,INFO_SESSION,INFO_SUPPORT].iter().enumerate(){
-            self.rect(*id,pad+(i%2) as i32*(half+gap),s(125)+(i/2) as i32*row,if *id==INFO_SUPPORT{body}else{half},row-gap);
-        }
+        let section_width=(body-4*gap)/5;
+        for i in 0..5{let x=pad+i*(section_width+gap);self.rect(INFO_FIRST+i as u16,x,s(120),if i==4{w-pad-x}else{section_width},s(44));n::invalidate(self.h(INFO_FIRST+i as u16));}
+        self.rect(INFO_SECTION,pad,s(178),body,s(43));
+        self.rect(INFO_BODY,pad,s(229),body,(bottom-s(229)-gap).max(1));
         self.rect(SETTINGS_TITLE,pad,top,body,s(30));
         self.rect(ACCOUNTS_TITLE,pad,s(222),body,s(32));
         for (right,title,user_l,user,pass_l,pass,note,state,extra) in [
@@ -200,7 +207,13 @@ impl App{
         }
         self.controls_state();
     }
+    fn select_info(&self,id:u16)->bool{
+        let Some(index)=id.checked_sub(INFO_FIRST).filter(|i|(*i as usize)<INFO_SECTIONS.len())else{return false;};
+        let (_,title,body)=INFO_SECTIONS[index as usize];n::active_info(id);n::set_text(self.h(INFO_SECTION),title);n::set_text(self.h(INFO_BODY),body);n::document_start(self.h(INFO_BODY));
+        for i in 0..5{n::invalidate(self.h(INFO_FIRST+i));}true
+    }
     fn aux_command(&mut self,id:u16)->Result<()>{
+        if self.select_info(id){return Ok(());}
         if let Some(page)=nav_page(id){self.page=page;if self.page==WEB{self.web_visible=true;}if self.page==EVEN{self.refresh_history();}if self.page==SKU{self.refresh_watch();}self.layout();return Ok(());}
         match id{
             SHOW|WEB_HIDE=>{self.web_visible=!self.web_visible;self.page=if self.web_visible{WEB}else{EVEN};self.layout();Ok(())},
@@ -414,6 +427,7 @@ impl App{
         if !outer{self.set_busy(false,None);}let rows=result?;n::info(self.hwnd,"Xuất báo cáo sửa kiện",&format!("Đã xuất {rows} lượt sửa kiện ra Excel."));Ok(())
     }
     fn command(&mut self,id:u16)->Result<()>{
+        if self.select_info(id){return Ok(());}
         if let Some(page)=nav_page(id){return self.activate_tab(page);}
         match id{
             SO=>self.print(),SHOW=>if self.web_visible{self.hide_browser()}else{self.reveal()},READY=>self.manual_ready(),STOP=>{n::toast(self.hwnd,"Không có lượt in tem tự động đang chạy.");Ok(())},
@@ -483,27 +497,29 @@ impl printer::Operator for NativeOperator{
     }
 }
 fn confirmation_dialog(owner:HWND,data:&Confirmation)->Result<Decision>{
-    let mut d=n::Modal::new(owner,"IN TEM CHẴN · ĐỐI CHIẾU SỐ KIỆN",990,630)?;
     let alert=!data.can_print||!data.matches.is_empty();
-    d.label(&data.heading,if alert{915}else{913},22,true,true,18,16,944,62)?;
-    d.label(&data.count,if alert{911}else{910},49,true,true,18,78,944,108)?;
-    let warning=if data.matches.is_empty(){"KHÔNG CÓ SKU CẦN CẢNH BÁO".into()}else{format!("CẢNH BÁO · {} SKU CẦN KIỂM TRA · BẮT BUỘC ĐỐI CHIẾU HÀNG",data.matches.len())};
-    d.label(&warning,if alert{912}else{913},14,true,true,18,186,944,44)?;
-    if data.matches.is_empty(){
-        d.label(&format!("Đã đối chiếu {} dòng SKU. Kiểm tra số kiện thực tế trước khi in.\n\n{}",data.total_rows,data.instructions),931,12,false,true,22,243,935,218)?;
-    }else{
-        let cols=[("SKU",180),("Tên sản phẩm",350),("PCB",90),("SL Đặt",145),("Base Unit",150)];
+    let rows_visible=data.matches.len().min(8) as i32;
+    let grid_height=if rows_visible==0{0}else{rows_visible*27+4};
+    let grid_top=242;let button_y=if rows_visible==0{214}else{grid_top+grid_height+14};
+    let mut d=n::Modal::new(owner,"IN TEM CHẴN · ĐỐI CHIẾU SỐ KIỆN",990,button_y+112)?;
+    d.label(&data.heading,if alert{915}else{913},24,true,true,18,12,944,58)?;
+    d.label(&data.count,if alert{911}else{910},52,true,true,18,70,944,104)?;
+    let warning=if !data.matches.is_empty(){format!("CẢNH BÁO · {} SKU CẦN KIỂM TRA · BẮT BUỘC ĐỐI CHIẾU HÀNG",data.matches.len())}
+        else if data.can_print{"KHÔNG CÓ SKU CẦN CẢNH BÁO".into()}else{"SỐ KIỆN / PHẠM VI KHÔNG HỢP LỆ · KHÔNG THỂ IN".into()};
+    d.label(&warning,if alert{912}else{913},15,true,true,18,174,944,36)?;
+    if rows_visible>0{
+        let cols=[("SKU",168),("Tên sản phẩm",410),("PCB",82),("SL Đặt",115),("Base Unit",139)];
         let mut x=18;
-        for (i,(name,width)) in cols.iter().enumerate(){d.label(name,916+i as u16,11,true,i!=1,x,230,*width,30)?;x+=*width;}
-        d.label("",921,11,false,false,x,230,962-x,30)?;
-        let grid=n::grid(d.hwnd,932,&cols)?;
-        n::warning_grid(grid);d.place(grid,18,260,944,167);
+        for (i,(name,width)) in cols.iter().enumerate(){d.label(name,916+i as u16,12,true,i!=1,x,210,*width,32)?;x+=*width;}
+        d.label("",921,12,true,false,x,210,962-x,32)?;
+        let grid=n::grid(d.hwnd,932,&cols)?;n::warning_grid(grid);d.place(grid,18,grid_top,944,grid_height);
         let rows=data.matches.iter().map(|m|vec![m.sku.clone(),m.product_name.clone(),m.pcb.clone(),m.ordered_quantity.clone(),m.base_unit.clone()]).collect::<Vec<_>>();
-        n::grid_rows(grid,&rows);d.label(&data.instructions,931,11,false,true,18,435,944,68)?;
+        n::grid_rows(grid,&rows);
+        if n::grid_count(grid)!=data.matches.len(){return Err("Không hiển thị đầy đủ SKU cảnh báo. Chưa gửi lệnh in.".into());}
     }
     if data.can_print{
-        d.button("OK · IN TEM",n::OK,20,516,302,65)?;d.button("SỬA SỐ KIỆN",n::BACK,335,516,302,65)?;d.button("THOÁT",n::EXIT,650,516,310,65)?;
-    }else{d.button("SỬA SỐ KIỆN",n::BACK,20,516,460,65)?;d.button("THOÁT",n::EXIT,493,516,467,65)?;}
+        d.button("OK · IN TEM",n::OK,18,button_y,302,62)?;d.button("SỬA SỐ KIỆN",n::BACK,331,button_y,302,62)?;d.button("THOÁT",n::EXIT,644,button_y,318,62)?;
+    }else{d.button("SỬA SỐ KIỆN",n::BACK,18,button_y,460,62)?;d.button("THOÁT",n::EXIT,491,button_y,471,62)?;}
     Ok(match d.wait(if data.can_print&&data.matches.is_empty(){n::OK}else{n::EXIT},None,None){n::OK if data.can_print=>Decision::Print,n::BACK=>Decision::Correct,_=>Decision::Exit})
 }
 fn correction_dialog(owner:HWND,current:&str,all_skus:&[engine::Match])->Result<CorrectionDecision>{
@@ -571,6 +587,10 @@ pub fn run()->Result<()>{
         n::show(app.hwnd,true);
         if smoke{
             // Synthetic UI smoke: no WMS, no account, no production data.
+            app.page=INFO;app.layout();if !app.select_info(INFO_FIRST+4)||!n::get_text(app.h(INFO_BODY)).contains("SHA256"){return Err("UI_SMOKE_INFO".into());}
+            app.select_info(INFO_FIRST);
+            // Shell can be absent on a headless runner. Exercise the real close/restore path when available.
+            if n::tray_install(app.hwnd){n::send(app.hwnd,WM_CLOSE,0,0);if n::visible(app.hwnd){return Err("UI_SMOKE_TRAY_HIDE".into());}n::tray_restore(app.hwnd);if !n::visible(app.hwnd){return Err("UI_SMOKE_TRAY_RESTORE".into());}n::tray_remove(app.hwnd);}
             for p in PAGES{app.page=p;app.layout();if n::window_size(app.hwnd).0==0{return Err("UI_SMOKE_SIZE".into());}}
             if app.controls.contains_key(&(NAV+3))||app.controls.contains_key(&(NAV+5))||app.controls[&HISTORY_GRID].page!=Some(EVEN)||app.controls[&HY_USER].page!=Some(SETTINGS)||app.controls[&CLIENT_USER].page!=Some(SETTINGS){return Err("UI_SMOKE_PAGE_GROUPS".into());}
             app.page=EVEN;app.layout();if !n::visible(app.h(HISTORY_GRID))||n::visible(app.h(HY_USER)){return Err("UI_SMOKE_EVEN_VISIBILITY".into());}
@@ -597,6 +617,7 @@ pub fn run()->Result<()>{
             }
             unsafe{let _=DestroyWindow(app.hwnd);}return Ok(());
         }
+        if !n::tray_install(app.hwnd){n::warn(app.hwnd,"Khay hệ thống","Chưa đăng ký được biểu tượng khay. Nút X sẽ thu nhỏ xuống thanh tác vụ thay vì đóng ứng dụng.");}
         if auto_enabled(){if set_auto(true).is_err(){n::warn(app.hwnd,"Tự khởi động","Không cập nhật được đường dẫn tự khởi động sang phiên bản mới.");}}
         if let Err(e)=app.start_browser(){app.status("Không khởi động được WMS. Cần WebView2 Runtime.");n::warn(app.hwnd,"Lỗi trình duyệt",&e);}
         app.startup_session();
@@ -621,7 +642,7 @@ pub fn run()->Result<()>{
             }else{unsafe{let _=TranslateMessage(&msg);DispatchMessageW(&msg);}}
             app.check_generation();app.check_startup();
         }
-        app.views.take();unsafe{let _=DestroyWindow(app.hwnd);}Ok(())
+        n::tray_remove(app.hwnd);app.views.take();unsafe{let _=DestroyWindow(app.hwnd);}Ok(())
     })();
     unsafe{CoUninitialize();}result
 }
