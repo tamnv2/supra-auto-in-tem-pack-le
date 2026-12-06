@@ -1,13 +1,13 @@
 //! Authorized HY1 API port of v1.8.20. Run on a dedicated worker, never on the UI thread.
-//! The owner-provisioned contract stays outside the source/distribution; no logging.
+//! The owner-approved HY1 contract is injected at build time; no logging or external config.
 use crate::session::{Sessions,Session,Slot};
 use serde::Deserialize;
 use serde_json::{Value,Map};
 use sha2::{Sha256,Digest};
-use std::{collections::HashMap,fmt,fs,io::Read,path::Path,sync::atomic::{AtomicBool,Ordering},time::Duration};
+use std::{collections::HashMap,fmt,io::Read,sync::atomic::{AtomicBool,Ordering},time::Duration};
 use reqwest::{blocking::Client,Url};
 use zeroize::Zeroizing;
-const PROFILE_HASH:&str="307990efcbfb9912023661b2c7041770ca4db69fcdf85983730a8013c3497f2a";
+const PROFILE_HASH:&str="6fb9e7c467d8b85d44d8bd713b6f6571c0950672f456ed34066637a3734e8e20";
 type Result<T>=std::result::Result<T,Failure>;
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub enum Failure{Message(String),Rejected(String),Cancelled}
@@ -21,28 +21,14 @@ pub struct Route{#[serde(alias="Prefix")]prefix:String,#[serde(alias="Slot")]slo
 #[derive(Deserialize)]
 pub struct Profile{#[serde(alias="Auth")]auth:String,#[serde(alias="Routes")]routes:Vec<Route>,#[serde(alias="Paths")]paths:HashMap<String,String>,#[serde(alias="Fields")]fields:HashMap<String,String>,#[serde(alias="Form")]form:HashMap<String,String>,#[serde(alias="JobValue")]#[serde(rename="jobValue")]job_value:String,#[serde(alias="KnownErrors")]#[serde(rename="knownErrors")]known_errors:Vec<String>}
 impl Profile{
-    pub fn install(source:&Path,destination:&Path)->Result<()> {
-        Self::load(source)?;
-        if source==destination{return Ok(());}
-        let data=fs::read(source).map_err(local)?;
-        if !format!("{:X}",Sha256::digest(&data)).eq_ignore_ascii_case(PROFILE_HASH){return Err(fail("Cấu hình tập kết không đúng phiên bản."));}
-        let parent=destination.parent().ok_or_else(||fail("Không xác định thư mục cấu hình."))?;
-        fs::create_dir_all(parent).map_err(local)?;
-        let mut temp=tempfile::NamedTempFile::new_in(parent).map_err(local)?;
-        use std::io::Write;temp.write_all(&data).map_err(local)?;temp.as_file().sync_all().map_err(local)?;
-        temp.persist(destination).map_err(|e|local(e.error))?;Ok(())
+    pub fn embedded()->Result<Self>{
+        let data=include_bytes!(concat!(env!("OUT_DIR"),"/hy1-profile.json"));
+        if data.is_empty(){return Err(fail("Bản build kiểm thử chưa tích hợp cấu hình HY1. Sử dụng bản phát hành chính thức."));}
+        Self::parse_embedded(data)
     }
-    pub fn discover(root:&Path,exe_dir:&Path)->std::path::PathBuf {
-        let dest=root.join("gather-profile.json");if Self::load(&dest).is_ok(){return dest;}
-        let adjacent=exe_dir.join("gather-profile.json");if Self::install(&adjacent,&dest).is_ok(){return dest;}
-        if let Some(parent)=exe_dir.parent(){if let Ok(entries)=fs::read_dir(parent){for entry in entries.flatten().take(128){if entry.file_type().is_ok_and(|t|t.is_dir()&&!t.is_symlink()){
-            let candidate=entry.path().join("gather-profile.json");if Self::install(&candidate,&dest).is_ok(){return dest;}
-        }}}}dest
-    }
-    pub fn load(path:&Path)->Result<Self>{
-        let data=fs::read(path).map_err(|_|fail("Thiếu cấu hình tập kết HY1. Vào TÀI KHOẢN TẬP KẾT > NẠP CẤU HÌNH HY1 và chọn file gather-profile.json từ bản cũ."))?;
-        if !format!("{:X}",Sha256::digest(&data)).eq_ignore_ascii_case(PROFILE_HASH){return Err(fail("Cấu hình tập kết không đúng phiên bản."));}
-        let p:Self=serde_json::from_slice(&data).map_err(|_|fail("Cấu hình tập kết không hợp lệ."))?;
+    fn parse_embedded(data:&[u8])->Result<Self>{
+        if !format!("{:X}",Sha256::digest(data)).eq_ignore_ascii_case(PROFILE_HASH){return Err(fail("Cấu hình HY1 tích hợp không đúng phiên bản."));}
+        let p:Self=serde_json::from_slice(data).map_err(|_|fail("Cấu hình HY1 tích hợp không hợp lệ."))?;
         p.validate()?;Ok(p)
     }
     fn validate(&self)->Result<()>{
@@ -53,8 +39,7 @@ impl Profile{
         self.route()?;Ok(())
     }
     fn route(&self)->Result<&Route>{
-        let mut routes=self.routes.iter().filter(|r|r.slot=="HY1");let route=routes.next().ok_or_else(||fail("Chưa có cấu hình kho HY1."))?;
-        if routes.next().is_some(){return Err(fail("Cấu hình kho HY1 không duy nhất."));}Ok(route)
+        if self.routes.len()!=1||self.routes[0].slot!="HY1"{return Err(fail("Cấu hình phải chỉ có duy nhất kho HY1."));}Ok(&self.routes[0])
     }
 }
 /// Reject duplicate keys before serde_json can collapse them, including case variants.
@@ -117,7 +102,7 @@ struct Http(Client);
 impl Http{fn new()->Result<Self>{
     static CLIENT:std::sync::OnceLock<std::result::Result<Client,reqwest::Error>>=std::sync::OnceLock::new();
     CLIENT.get_or_init(||Client::builder().redirect(reqwest::redirect::Policy::none()).retry(reqwest::retry::never())
-        .timeout(Duration::from_secs(60)).pool_idle_timeout(Duration::from_secs(60)).user_agent("SupraHangChan/2.0.1").build()).as_ref().map(|c|Self(c.clone())).map_err(|_|fail("Không khởi tạo được kết nối tập kết."))
+        .timeout(Duration::from_secs(60)).pool_idle_timeout(Duration::from_secs(60)).user_agent("SupraHangChan/2.0.2").build()).as_ref().map(|c|Self(c.clone())).map_err(|_|fail("Không khởi tạo được kết nối tập kết."))
 }}
 impl Transport for Http{
     fn post(&self,url:Url,token:Option<&str>,body:Body)->Result<Response>{
@@ -153,9 +138,9 @@ fn read_pending<T:Transport>(http:&T,p:&Profile,r:&Route,token:&str,c:&AtomicBoo
     let pending=field(p,&reply,"pending")?.and_then(|v|v.to_ascii_lowercase().parse::<bool>().ok()).ok_or_else(||fail("WMS chưa xác nhận được Job tại HY1."))?;
     if pending&&!field(p,&reply,"match")?.is_some_and(|v|v.eq_ignore_ascii_case("true")){return Err(fail("Tài khoản đang thực hiện Job khác."));}Ok(pending)
 }
-pub struct Gather{sessions:Sessions,profile_path:std::path::PathBuf,http:Http}
+pub struct Gather{sessions:Sessions,http:Http}
 impl Gather{
-    pub fn new(root:std::path::PathBuf,profile_path:std::path::PathBuf)->Result<Self>{Ok(Self{sessions:Sessions::new(root),profile_path,http:Http::new()?})}
+    pub fn new(root:std::path::PathBuf)->Result<Self>{Ok(Self{sessions:Sessions::new(root),http:Http::new()?})}
     pub fn sessions(&self)->&Sessions{&self.sessions}
     pub fn startup(&self,c:&AtomicBool)->Result<bool>{
         if !self.sessions.activated()||self.sessions.account(Slot::Hy1).map_err(local)?.is_none()||self.sessions.account(Slot::Client).map_err(local)?.is_none()||self.sessions.load().map_err(local)?.paused{return Ok(false);}
@@ -164,7 +149,7 @@ impl Gather{
     pub fn login(&self,c:&AtomicBool)->Result<()>{self.with_session(true,true,c,|_,_,_,_|Ok(()))}
     pub fn logout(&self,c:&AtomicBool)->Result<()>{
         let _lock=self.sessions.lock().map_err(local)?;let state=self.sessions.load().map_err(local)?;
-        if let Some(token)=state.token.as_deref(){let p=Profile::load(&self.profile_path)?;
+        if let Some(token)=state.token.as_deref(){let p=Profile::embedded()?;
             if let Some(reply)=send(&self.http,&p,&p.auth,"logout",Some(token),Body::Blank,c)?{success(&p,&reply,false)?;}
         }
         self.sessions.save(&Session::empty(true)).map_err(local)
@@ -173,7 +158,7 @@ impl Gather{
     where F:FnOnce(&Profile,&Route,&str,Option<bool>)->Result<()>{
         let _lock=self.sessions.lock().map_err(local)?;
         if !self.sessions.activated(){return Err(fail("Chưa kích hoạt chức năng tập kết tại tab Tài khoản tập kết."));}
-        let p=Profile::load(&self.profile_path)?;let r=p.route()?;
+        let p=Profile::embedded()?;let r=p.route()?;
         let account=self.sessions.account(Slot::Hy1).map_err(local)?.ok_or_else(||fail("Chưa lưu tài khoản tập kết HY1."))?;
         let config=self.sessions.account(Slot::Client).map_err(local)?.ok_or_else(||fail("Chưa có cấu hình xác thực WMS được cấp phép."))?;
         let mut state=self.sessions.load().map_err(local)?;
@@ -210,7 +195,7 @@ impl Gather{
     }
     pub fn run(&self,so:&str,c:&AtomicBool)->Result<()>{
         if self.sessions.pending(so).map_err(local)?{return Err(fail("SO có kết quả tập kết chưa xác minh. Kiểm tra WMS trước khi xử lý lại."));}
-        let profile=Profile::load(&self.profile_path)?;let route=profile.route()?;
+        let profile=Profile::embedded()?;let route=profile.route()?;
         if !so.starts_with(&route.prefix)||so.len()<=route.prefix.len(){return Err(fail("SO không thuộc phạm vi tập kết HY1."));}
         self.with_session(false,false,c,|p,r,token,preflight|run_job(&self.http,&self.sessions,p,r,token,so,preflight,c))
     }
@@ -235,6 +220,12 @@ fn run_job<T:Transport>(http:&T,sessions:&Sessions,p:&Profile,r:&Route,token:&st
 mod tests{
     use super::*;
     use std::cell::RefCell;
+    #[test]fn embedded_integrity(){
+        assert!(Profile::parse_embedded(b"{}").is_err());
+        let data=include_bytes!(concat!(env!("OUT_DIR"),"/hy1-profile.json"));
+        if !data.is_empty(){let p=Profile::embedded().unwrap();assert_eq!(p.routes.len(),1);assert_eq!(p.route().unwrap().slot,"HY1");}
+        else{assert!(Profile::embedded().is_err());}
+    }
     fn profile()->Profile{
         let keys=["data","error","messages","status","site","jobType","pending","match","token","code","order","job","pick","point"];
         Profile{auth:"https://example.invalid/".into(),routes:vec![Route{prefix:"SO".into(),slot:"HY1".into(),root:"https://example.invalid/".into(),aliases:vec!["HY1".into()]}],paths:["login","auth","logout","pending","load","scan"].iter().map(|s|(s.to_string(),s.to_string())).collect(),fields:keys.iter().map(|s|(s.to_string(),s.to_string())).collect(),form:HashMap::new(),job_value:"synthetic".into(),known_errors:vec![]}

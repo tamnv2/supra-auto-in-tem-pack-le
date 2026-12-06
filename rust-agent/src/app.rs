@@ -12,7 +12,7 @@ const NAV:u16=100;const FOOTER:u16=190;
 const SO:u16=200;const SHOW:u16=201;const READY:u16=202;const STOP:u16=203;const EXPORT_CORRECTION:u16=204;const REVIEW:u16=205;
 const WEB_HIDE:u16=220;const WEB_PRINT:u16=221;const WEB_CORRECTION:u16=222;const WEB_SKU:u16=223;const WEB_DONE:u16=224;const WEB_STOP:u16=225;
 const WEB_PARENTS:[u16;3]=[230,231,232];
-const AUTOSTART:u16=240;const CLEAR_BROWSER:u16=241;const IMPORT_PROFILE:u16=260;const PROFILE_STATE:u16=1046;const WEB_BUSY:u16=1047;
+const AUTOSTART:u16=240;const CLEAR_BROWSER:u16=241;const PROFILE_STATE:u16=1046;const WEB_BUSY:u16=1047;
 const HY_USER:u16=270;const HY_PASS:u16=271;const HY_SAVE:u16=272;const HY_CLEAR:u16=273;const HY_LOGIN:u16=274;const HY_LOGOUT:u16=275;
 const CLIENT_USER:u16=280;const CLIENT_PASS:u16=281;const CLIENT_SAVE:u16=282;const CLIENT_CLEAR:u16=283;const ACTIVATE:u16=284;
 const SKU_ADD:u16=301;const SKU_EDIT:u16=302;const SKU_DELETE:u16=303;const SKU_GRID:u16=310;const HISTORY_DATE:u16=320;const HISTORY_FOLDER:u16=321;const HISTORY_EXPORT:u16=322;const HISTORY_GRID:u16=323;
@@ -26,16 +26,14 @@ const SKU_TITLE:u16=1050;const SKU_STATE:u16=1051;const HISTORY_TITLE:u16=1060;c
 struct Widget{h:HWND,page:Option<u16>,pt:i32,bold:bool}
 struct App{
     hwnd:HWND,controls:HashMap<u16,Widget>,page:u16,web_visible:bool,web_page:Page,
-    root:PathBuf,profile:PathBuf,views:Option<Views>,ready:Option<u64>,busy:bool,
+    root:PathBuf,views:Option<Views>,ready:Option<u64>,busy:bool,
     watch:Vec<WatchItem>,startup:Option<mpsc::Receiver<Result<()>>>,redirects:u8,last_redirect:Instant,
     smoke:bool,aux_state:Option<Rc<Cell<(u16,bool,Page)>>>
 }
 impl App{
     fn create(root:PathBuf,smoke:bool)->Result<Self>{
-        let hwnd=n::main_window(&format!("{PRODUCT_NAME} | 2.0.1"))?;
-        let exe=std::env::current_exe().map_err(safe)?;let dir=exe.parent().ok_or_else(||"Không xác định thư mục phần mềm.".to_string())?;
-        let profile=if smoke{root.join("gather-profile.json")}else{Profile::discover(&root,dir)};
-        let mut a=Self{hwnd,controls:HashMap::new(),page:WEB,web_visible:true,web_page:Page::Print,root,profile,views:None,ready:None,busy:false,watch:vec![],startup:None,redirects:0,last_redirect:Instant::now()-Duration::from_secs(5),smoke,aux_state:None};
+        let hwnd=n::main_window(&format!("{PRODUCT_NAME} | 2.0.2"))?;
+        let mut a=Self{hwnd,controls:HashMap::new(),page:WEB,web_visible:true,web_page:Page::Print,root,views:None,ready:None,busy:false,watch:vec![],startup:None,redirects:0,last_redirect:Instant::now()-Duration::from_secs(5),smoke,aux_state:None};
         a.compose()?;a.layout();a.refresh_accounts();a.refresh_watch();a.refresh_history();a.controls_state();Ok(a)
     }
     fn insert(&mut self,id:u16,page:Option<u16>,h:HWND,pt:i32,bold:bool){self.controls.insert(id,Widget{h,page,pt,bold});}
@@ -67,7 +65,6 @@ impl App{
         self.l(Some(INFO),INFO_SUPPORT,&format!("HỖ TRỢ\nKhông tự cập nhật hoặc gọi dịch vụ cloud riêng. Sử dụng trong phạm vi doanh nghiệp cho phép. Nếu có bất kỳ vấn đề gì, xin liên hệ ngay người phát triển để xử lý.\n{CREDIT}"),11,false,false)?;
         self.l(Some(SETTINGS),SETTINGS_TITLE,"CÀI ĐẶT · IN TEM CHẴN",17,true,false)?;
         self.l(Some(SETTINGS),SETTINGS_NOTE,"Thiết lập máy in trực tiếp trên WMS, sau đó xác nhận SUPRA SẴN SÀNG.",11,false,false)?;
-        self.b(Some(ACCOUNT),IMPORT_PROFILE,"NẠP CẤU HÌNH HY1")?;
         self.l(Some(ACCOUNT),PROFILE_STATE,"",10,false,false)?;
         self.l(Some(WEB),WEB_BUSY,"ĐANG THỰC HIỆN NGHIỆP VỤ WMS · Chờ hoàn tất hoặc bấm DỪNG IN TEM để thao tác trực tiếp trình duyệt.",14,true,true)?;
         for (id,text,pt,bold) in [(HY_TITLE,"Kho HY1",16,true),(HY_USER_L,"Tên đăng nhập",10,false),(HY_PASS_L,"Mật khẩu",10,false),(HY_NOTE,"Để trống mật khẩu nếu giữ nguyên tài khoản đã lưu.",10,false),(HY_STATE,"Chưa lưu tài khoản.",10,false),(HY_SESSION,"Chưa có phiên tập kết HY1",10,true),(CLIENT_TITLE,"Xác thực tập kết",16,true),(CLIENT_USER_L,"Định danh client được cấp",10,false),(CLIENT_PASS_L,"OAuth client secret",10,false),(CLIENT_NOTE,"Để trống mật khẩu nếu giữ nguyên tài khoản đã lưu.",10,false),(CLIENT_STATE,"Chưa lưu tài khoản.",10,false),(CLIENT_ACTIVATION,"Chưa kích hoạt máy.",10,true)]{self.l(Some(ACCOUNT),id,text,pt,bold,false)?;}
@@ -140,7 +137,7 @@ impl App{
             if right{self.rect(ACTIVATE,x,s(457),ww,s(41));}else{self.rect(HY_LOGIN,x,s(457),ww,s(41));self.rect(HY_LOGOUT,x+ww+gap,s(457),ww,s(41));}
             self.rect(state,x,s(503),col,s(30));
         }
-        self.rect(IMPORT_PROFILE,pad+body/2+gap,s(537),s(190),s(36));self.rect(PROFILE_STATE,pad,s(540),body/2-gap,s(44));
+        self.rect(PROFILE_STATE,pad,s(540),body/2-gap,s(44));
         self.rect(SKU_TITLE,pad,top,body-s(370),s(52));
         let sw=s(118);
         for (i,id) in [SKU_ADD,SKU_EDIT,SKU_DELETE].iter().enumerate(){self.rect(*id,w-pad-3*sw-2*gap+i as i32*(sw+gap),s(73),sw,s(43));}
@@ -156,7 +153,7 @@ impl App{
     fn controls_state(&self){
         let review=ReviewMarker::new(&self.root).pending();
         for (id,c) in &self.controls{
-            if (NAV..NAV+7).contains(id)||matches!(*id,SHOW|READY|EXPORT_CORRECTION|REVIEW|WEB_HIDE|WEB_PRINT|WEB_CORRECTION|WEB_SKU|WEB_DONE|AUTOSTART|CLEAR_BROWSER|IMPORT_PROFILE|HY_SAVE|HY_CLEAR|HY_LOGIN|HY_LOGOUT|CLIENT_SAVE|CLIENT_CLEAR|ACTIVATE|SKU_ADD|SKU_EDIT|SKU_DELETE|HISTORY_FOLDER|HISTORY_EXPORT|HISTORY_DATE|HY_USER|HY_PASS|CLIENT_USER|CLIENT_PASS){
+            if (NAV..NAV+7).contains(id)||matches!(*id,SHOW|READY|EXPORT_CORRECTION|REVIEW|WEB_HIDE|WEB_PRINT|WEB_CORRECTION|WEB_SKU|WEB_DONE|AUTOSTART|CLEAR_BROWSER|HY_SAVE|HY_CLEAR|HY_LOGIN|HY_LOGOUT|CLIENT_SAVE|CLIENT_CLEAR|ACTIVATE|SKU_ADD|SKU_EDIT|SKU_DELETE|HISTORY_FOLDER|HISTORY_EXPORT|HISTORY_DATE|HY_USER|HY_PASS|CLIENT_USER|CLIENT_PASS){
                 n::enable(c.h,*id!=HISTORY_EXPORT||n::get_text(self.h(HISTORY_STATE)).is_empty());
             }
         }
@@ -167,14 +164,14 @@ impl App{
         n::set_text(self.h(SHOW),if self.web_visible{"ẨN TRÌNH DUYỆT"}else{"HIỆN TRÌNH DUYỆT"});
         n::enable(self.h(REVIEW),review);
         n::enable(self.h(STOP),true);n::enable(self.h(WEB_STOP),self.busy);
-        if self.startup.is_some(){for id in [HY_SAVE,HY_CLEAR,HY_LOGIN,HY_LOGOUT,CLIENT_SAVE,CLIENT_CLEAR,ACTIVATE,IMPORT_PROFILE]{n::enable(self.h(id),false);}}
+        if self.startup.is_some(){for id in [HY_SAVE,HY_CLEAR,HY_LOGIN,HY_LOGOUT,CLIENT_SAVE,CLIENT_CLEAR,ACTIVATE]{n::enable(self.h(id),false);}}
         self.layout();
     }
     fn set_busy(&mut self,on:bool,c:Option<Arc<AtomicBool>>){
         self.busy=on;n::busy(on,c);
         if on{
             let state=Rc::new(Cell::new((self.page,self.web_visible,self.web_page)));self.aux_state=Some(state.clone());
-            let mut aux=Self{hwnd:self.hwnd,controls:self.controls.clone(),page:self.page,web_visible:self.web_visible,web_page:self.web_page,root:self.root.clone(),profile:self.profile.clone(),views:None,ready:None,busy:true,watch:self.watch.clone(),startup:None,redirects:0,last_redirect:Instant::now(),smoke:self.smoke,aux_state:None};
+            let mut aux=Self{hwnd:self.hwnd,controls:self.controls.clone(),page:self.page,web_visible:self.web_visible,web_page:self.web_page,root:self.root.clone(),views:None,ready:None,busy:true,watch:self.watch.clone(),startup:None,redirects:0,last_redirect:Instant::now(),smoke:self.smoke,aux_state:None};
             n::auxiliary(Some(Box::new(move|id|{
                 let result=aux.aux_command(id);
                 state.set((aux.page,aux.web_visible,aux.web_page));
@@ -220,11 +217,11 @@ impl App{
         Ok(())
     }
     fn startup_session(&mut self){
-        let root=self.root.clone();let profile=self.profile.clone();let hwnd=self.hwnd.0 as usize;
+        let root=self.root.clone();let hwnd=self.hwnd.0 as usize;
         let(tx,rx)=mpsc::channel();
         self.startup=Some(rx);self.controls_state();
         thread::spawn(move||{
-            let result=Gather::new(root,profile).and_then(|g|g.startup(&AtomicBool::new(false)).map(|_|())).map_err(|e|e.to_string());
+            let result=Gather::new(root).and_then(|g|g.startup(&AtomicBool::new(false)).map(|_|())).map_err(|e|e.to_string());
             let _=tx.send(result);
             unsafe{let _=PostMessageW(Some(HWND(hwnd as *mut std::ffi::c_void)),WM_APP,WPARAM(0),LPARAM(0));}
         });
@@ -276,7 +273,7 @@ impl App{
         let c=Arc::new(AtomicBool::new(false));self.set_busy(true,Some(c.clone()));
         let mut views=self.views.take().ok_or_else(||"Web WMS chưa sẵn sàng.".to_string())?;
         let mut ui=NativeOperator{owner:self.hwnd,status:self.h(STATE),detail:self.h(DETAIL)};
-        let result=engine::run(&mut views,&so,generation,c.clone(),&mut ui,&self.profile);
+        let result=engine::run(&mut views,&so,generation,c.clone(),&mut ui);
         let stopped=c.load(std::sync::atomic::Ordering::Acquire);
         self.views=Some(views);self.set_busy(false,None);
         if result.is_ok(){n::set_text(self.h(SO),"");}
@@ -298,13 +295,8 @@ impl App{
         self.set_busy(false,None);result?;self.reveal()?;self.redirects=0;unsafe{SetTimer(Some(self.hwnd),1,1100,None);}
         n::info(self.hwnd,"Đã xóa dữ liệu trình duyệt","Đã xóa dữ liệu duyệt web của ứng dụng. Hãy đăng nhập WMS để thiết lập lại.");Ok(())
     }
-    fn import_profile(&mut self)->Result<()>{
-        if self.startup.is_some(){return Err("Đang kiểm tra phiên HY1; vui lòng thử lại sau khi hoàn tất.".into());}
-        let Some(source)=n::open_profile(self.hwnd)else{return Ok(());};
-        Profile::install(&source,&self.profile).map_err(|e|e.to_string())?;self.refresh_accounts();n::info(self.hwnd,"Cấu hình HY1","Đã nạp cấu hình hợp lệ và lưu riêng trên máy. Bấm Đăng nhập / Kiểm tra.");Ok(())
-    }
     fn refresh_accounts(&self){
-        n::set_text(self.h(PROFILE_STATE),if Profile::load(&self.profile).is_ok(){"Cấu hình HY1: Đã cài đặt"}else{"Thiếu cấu hình HY1 · Bấm NẠP CẤU HÌNH HY1"});
+        n::set_text(self.h(PROFILE_STATE),if Profile::embedded().is_ok(){"Cấu hình HY1: Đã tích hợp"}else{"Bản kiểm thử · Chưa tích hợp cấu hình HY1"});
         let s=Sessions::new(self.root.clone());
         for (slot,user,pass,state) in [(Slot::Hy1,HY_USER,HY_PASS,HY_STATE),(Slot::Client,CLIENT_USER,CLIENT_PASS,CLIENT_STATE)]{
             n::set_text(self.h(pass),"");
@@ -346,7 +338,7 @@ impl App{
         if !login&&!n::ask(self.hwnd,"Đăng xuất tập kết","Đăng xuất phiên tập kết HY1? Phần mềm chỉ đăng nhập lại khi anh/chị chủ động yêu cầu."){return Ok(());}
         let c=Arc::new(AtomicBool::new(false));self.set_busy(true,Some(c.clone()));
         n::set_text(self.h(HY_SESSION),if login{"Đang kiểm tra phiên HY1..."}else{"Đang đăng xuất HY1..."});
-        let result=engine::gather_worker(self.root.clone(),self.profile.clone(),if login{engine::GatherOperation::Login}else{engine::GatherOperation::Logout},c);
+        let result=engine::gather_worker(self.root.clone(),if login{engine::GatherOperation::Login}else{engine::GatherOperation::Logout},c);
         self.set_busy(false,None);self.refresh_accounts();result?;
         n::info(self.hwnd,"Tài khoản tập kết",if login{"Đăng nhập và kiểm tra truy cập HY1 thành công."}else{"Đã đăng xuất phiên tập kết HY1."});Ok(())
     }
@@ -411,7 +403,7 @@ impl App{
         if (NAV..NAV+7).contains(&id){return self.activate_tab(id-NAV);}
         match id{
             SO=>self.print(),SHOW=>if self.web_visible{self.hide_browser()}else{self.reveal()},READY=>self.manual_ready(),STOP=>{n::toast(self.hwnd,"Không có lượt in tem tự động đang chạy.");Ok(())},
-            REVIEW=>self.review(),EXPORT_CORRECTION=>self.export_correction(),IMPORT_PROFILE=>self.import_profile(),
+            REVIEW=>self.review(),EXPORT_CORRECTION=>self.export_correction(),
             WEB_HIDE=>self.hide_browser(),
             WEB_PRINT|WEB_CORRECTION|WEB_SKU=>{
                 self.web_page=match id{WEB_PRINT=>Page::Print,WEB_CORRECTION=>Page::Correction,_=>Page::Sku};
@@ -529,6 +521,7 @@ fn set_auto(on:bool)->Result<()>{
     result.map_err(|_|"Không thể thay đổi tự khởi động. Chính sách công ty có thể giới hạn mục này.".into())
 }
 pub fn run()->Result<()>{
+    if std::env::args().any(|a|a=="--profile-smoke"){return Profile::embedded().map(|_|()).map_err(|e|e.to_string());}
     let web_smoke=std::env::args().any(|a|a=="--webview-smoke");
     let smoke=web_smoke||std::env::args().any(|a|a=="--ui-smoke");
     unsafe{CoInitializeEx(None,COINIT_APARTMENTTHREADED).ok().map_err(|_|"Không khởi tạo được COM của Windows.".to_string())?;}

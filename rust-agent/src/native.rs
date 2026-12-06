@@ -179,15 +179,6 @@ pub fn warning_grid(hwnd:HWND){
     send(hwnd,LVM_SETTEXTBKCOLOR,0,color(0xffeeee).0 as isize);
     send(hwnd,LVM_SETTEXTCOLOR,0,color(0x991b1b).0 as isize);
 }
-pub fn open_profile(owner:HWND)->Option<PathBuf>{
-    let filter=wide("Cấu hình tập kết HY1 (*.json)\0*.json\0");
-    let title=wide("Chọn gather-profile.json từ bản đã được cấp cấu hình");
-    let mut filename=vec![0u16;32768];
-    let mut of=OPENFILENAMEW{lStructSize:std::mem::size_of::<OPENFILENAMEW>() as u32,hwndOwner:owner,lpstrFilter:PCWSTR(filter.as_ptr()),lpstrFile:PWSTR(filename.as_mut_ptr()),nMaxFile:filename.len() as u32,lpstrTitle:PCWSTR(title.as_ptr()),Flags:OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR,..Default::default()};
-    if !unsafe{GetOpenFileNameW(&mut of)}.as_bool(){return None;}
-    let end=filename.iter().position(|n|*n==0).unwrap_or(filename.len());
-    Some(PathBuf::from(String::from_utf16_lossy(&filename[..end])))
-}
 pub fn save_file(owner:HWND,title:&str,name:&str)->Option<PathBuf>{
     let filter=wide("Excel Workbook (*.xlsx)\0*.xlsx\0");let extension=wide("xlsx");let title=wide(title);
     let mut filename=vec![0u16;32768];let n=wide(name);filename[..n.len()].copy_from_slice(&n);
