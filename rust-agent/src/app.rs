@@ -476,7 +476,7 @@ impl App{
     }
     fn manage_storage(&mut self)->Result<()>{
         if self.busy||self.startup.is_some(){return Err("Đang xử lý nghiệp vụ hoặc phiên HY1. Hãy hoàn tất trước.".into());}
-        let chosen=storage_dialog(self.hwnd,&self.root)?;
+        let chosen=storage_dialog(self.hwnd,&self.root,false)?;
         let Some(target)=chosen else{return Ok(());};
         if ReviewMarker::new(&self.root).pending(){return Err("Cần đối chiếu lượt nghiệp vụ chưa xác minh trước khi chuyển dữ liệu.".into());}
         let loc=storage::location().map_err(|e|e.to_string())?;
@@ -531,7 +531,7 @@ impl App{
         }
     }
 }
-fn storage_dialog(owner:HWND,root:&Path)->Result<Option<PathBuf>>{
+fn storage_dialog(owner:HWND,root:&Path,smoke:bool)->Result<Option<PathBuf>>{
     let mut d=n::Modal::new(owner,"QUẢN LÝ DỮ LIỆU LƯU TRỮ",880,675)?;
     d.label("QUẢN LÝ DỮ LIỆU LƯU TRỮ",930,20,true,false,18,10,824,38)?;
     d.label("Thư mục hiện tại",931,11,true,false,18,54,824,25)?;
@@ -555,6 +555,7 @@ fn storage_dialog(owner:HWND,root:&Path)->Result<Option<PathBuf>>{
         n::set_text(when,&snap.map(|s|format!("Lần tính: {}{}",s.checked_at,if s.skipped>0{format!(" · Chưa đọc được {} mục; kết quả chưa đầy đủ",s.skipped)}else{String::new()})).unwrap_or_else(||"Bấm Tính dung lượng để quét một lần.".into()));
     };
     refresh(snap.as_ref());
+    if smoke{if n::grid_count(grid)!=storage::GROUPS.len()||!n::grid_palette_matches(grid){return Err("UI_SMOKE_STORAGE_GRID".into());}return Ok(None);}
     loop{
         match d.wait(n::EXIT,None,None){
             950=>{
@@ -798,6 +799,10 @@ pub fn run()->Result<()>{
             if !n::dark(){return Err("UI_SMOKE_THEME_DARK".into());}
             n::set_theme(app.hwnd,THEME_LIGHT,0);
             if n::dark(){return Err("UI_SMOKE_THEME_LIGHT".into());}
+            storage_dialog(app.hwnd,&app.root,true)?;
+            n::set_theme(app.hwnd,THEME_DARK,12);
+            storage_dialog(app.hwnd,&app.root,true)?;
+            n::set_theme(app.hwnd,THEME_LIGHT,12);
             let mut d=n::Modal::new(app.hwnd,"Kiểm tra giao diện",480,220)?;
             d.label("CẢNH BÁO SKU",912,14,true,true,12,12,440,38)?;
             let edit=n::edit(d.hwnd,"TEST",933,13,ES_PASSWORD as u32,50)?;d.place(edit,12,56,440,48);
