@@ -64,7 +64,7 @@
         for (let el=label.parentElement,depth=0;el && depth<4;el=el.parentElement,depth++) {
           const raw=compact(el.innerText || el.textContent);
           if (raw.length>0 && raw.length<=200 &&
-              /trạng thái\s*:/i.test(raw) && norm(raw).includes(expectedStatus) &&
+              /trạng thái\s*:/i.test(raw) && norm(raw)==='trạng thái: '+expectedStatus &&
               !/loại đơn hàng xuất\s*:/i.test(raw))
             return {known:true,valid:true};
         }
