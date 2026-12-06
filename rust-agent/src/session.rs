@@ -75,6 +75,11 @@ impl Sessions{
         match self.load(){Ok(s)if s.paused=>"Đã dừng phiên · Bấm Đăng nhập để sử dụng",Ok(s)if s.token.is_some()=>"Có phiên HY1 đã lưu · Kiểm tra khi WMS yêu cầu",Ok(_)=>"Chưa có phiên tập kết HY1",Err(_)=>"Không đọc được phiên đã lưu"}
     }
     pub fn activated(&self)->bool{protected::load(&self.root.join("gather-activation.dpapi")).ok().flatten().is_some_and(|v|v.as_slice()==b"GA1")}
+    pub fn activate(&self,password:&str)->io::Result<bool>{
+        if !sha_hex(password.as_bytes()).eq_ignore_ascii_case("9b9fb055309372a35af53b53b52397df1538329bc71442a5d3acda49185a6fba"){return Ok(false);}
+        let _lock=self.lock()?;
+        protected::save(&self.root.join("gather-activation.dpapi"),b"GA1")?;Ok(true)
+    }
     fn marker(&self,so:&str)->io::Result<PathBuf>{
         if !valid_so(so){return Err(err("Mã SO không hợp lệ."));}
         Ok(self.root.join(format!("gather-pending-{}.lock",sha_hex(so.as_bytes()))))

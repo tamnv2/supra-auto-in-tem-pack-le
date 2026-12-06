@@ -15,3 +15,6 @@ pub mod protected;
 
 #[cfg(windows)]
 pub mod session;
+
+#[cfg(windows)]
+pub mod gather;
