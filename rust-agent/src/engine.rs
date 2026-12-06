@@ -1,0 +1,314 @@
+//! Even-only operation coordinator. WMS calls stay on STA; blocking HY1 calls use a worker.
+//! No technical trace or recording. Persistent marker exists only to prevent duplicate writes.
+use crate::{browser::{self,Environment,View,Page},store::{self,BusinessStore,PrintEntry,Correction},session::Sessions,gather::Gather,workflow::{self,Cartons,SkuAudit}};
+use serde::{Deserialize,de::DeserializeOwned};
+use serde_json::{Value,json};
+use chrono::{Local,SecondsFormat};
+use std::{path::{Path,PathBuf},fs,io::Write,sync::{Arc,atomic::{AtomicBool,Ordering},mpsc},time::{Duration,Instant},thread};
+use windows::Win32::Foundation::HWND;
+pub type Result<T>=std::result::Result<T,String>;
+fn msg(e:impl std::fmt::Display)->String{e.to_string()}
+fn storage(_:impl std::fmt::Display)->String{"Không đọc hoặc ghi được dữ liệu nghiệp vụ tại máy.".into()}
+fn now()->String{Local::now().to_rfc3339_opts(SecondsFormat::Millis,false)}
+fn cancel(c:&AtomicBool)->Result<()>{if c.load(Ordering::Acquire){Err("Đã dừng thao tác.".into())}else{Ok(())}}
+fn decode<T:DeserializeOwned>(v:Value)->Result<T>{serde_json::from_value(v).map_err(|_|"Phản hồi WMS không hợp lệ.".into())}
+fn safe_reason(s:&str)->&str{if s.len()<=80&&!s.is_empty()&&s.bytes().all(|b|b.is_ascii_uppercase()||b.is_ascii_digit()||b==b'_'){s}else{"WMS_NOT_READY"}}
+#[derive(Default,Deserialize,Clone,Debug)]
+#[serde(default,rename_all="camelCase")]
+struct PrintPeek{
+    ok:bool,reason:String,status_known:bool,status_valid:bool,gather_eligible:bool,
+    tab_ready:bool,tab_selected:bool,print_count:u32,dialog_open:bool,range_valid:bool,full_range:bool,
+    sku_known:bool,sku_count:u32,total:u32,begin:u32,finish:u32,finish_raw:String
+}
+impl PrintPeek{fn cartons(&self)->Cartons{Cartons{sku_count:self.sku_count,total:self.total,begin:self.begin,finish:self.finish}}fn printable(&self)->bool{self.range_valid&&self.full_range&&self.cartons().printable()}}
+#[derive(Default,Deserialize)]
+#[serde(default,rename_all="camelCase")]
+struct Handover{
+    ok:bool,search_input_count:u32,search_button_count:u32,search_value_matches:bool,row_count:u32,row_action_count:u32,
+    update_dialog_count:u32,quantity_input_count:u32,quantity_matches:bool,update_button_count:u32,confirm_dialog_count:u32,confirm_yes_count:u32
+}
+#[derive(Default,Deserialize,Clone,Debug)]
+#[serde(default,rename_all="camelCase")]
+pub struct Match{pub sku:String,pub product_name:String,pub pcb:String,pub ordered_quantity:String,pub base_unit:String}
+#[derive(Default,Deserialize)]
+#[serde(default,rename_all="camelCase")]
+struct SkuPage{ok:bool,reason:String,rows:u32,start:u32,end:u32,total:u32,page_size:u32,last:bool,matches:Vec<Match>}
+#[derive(Default,Deserialize)]
+#[serde(default)]
+struct Action{ok:bool,reason:String}
+fn perform(view:&View,ns:&str,action:&str,so:&str,quantity:Option<u32>)->Result<()>{
+    let args=if let Some(q)=quantity{format!("{},{},{q}",json!(action),json!(so))}else{format!("{},{}",json!(action),json!(so))};
+    let v:Action=decode(view.eval(&format!("window.{ns}?.perform({args}) || {{ok:false,reason:'SCRIPT_MISSING'}}"))?)?;
+    if !v.ok{return Err(format!("Không xác nhận được thao tác {action} ({}). Không tự click lại.",safe_reason(&v.reason)));}Ok(())
+}
+fn sleep_pump(ms:u64)->Result<()>{
+    let end=Instant::now()+Duration::from_millis(ms);
+    while Instant::now()<end{browser::pump()?;thread::sleep(Duration::from_millis(8));}Ok(())
+}
+pub struct Views{
+    env:Environment,parents:[HWND;3],items:[Option<View>;3],
+    shown:Option<Page>,root:PathBuf
+}
+impl Views{
+    pub fn new(root:&Path,parents:[HWND;3])->Result<Self>{
+        let env=Environment::create(&root.join("webview2-profile"))?;
+        let mut s=Self{env,parents,items:[None,None,None],shown:None,root:root.into()};
+        let print=s.ensure(Page::Print)?;
+        print.clear_profile(false)?;
+        print.navigate(browser::LIST)?;
+        Ok(s)
+    }
+    pub fn generation(&self)->u64{self.env.signals().generation()}
+    pub fn failed(&self)->bool{self.env.signals().failed()}
+    pub fn authenticated(&self)->bool{self.items[0].as_ref().and_then(|v|v.source().ok()).is_some_and(|s|s.starts_with("https://wms-supra.winmart.vn/sft3/app/")&&!s.to_ascii_lowercase().contains("/login"))}
+    pub fn ensure(&mut self,page:Page)->Result<&View>{
+        let i=page as usize;
+        if self.items[i].is_none(){let v=self.env.open(self.parents[i],page)?;
+            let mut r=windows::Win32::Foundation::RECT::default();
+            unsafe{windows::Win32::UI::WindowsAndMessaging::GetClientRect(self.parents[i],&mut r).map_err(msg)?;}
+            v.bounds(r.right,r.bottom)?;self.items[i]=Some(v);
+        }
+        self.items[i].as_ref().ok_or_else(||"WMS chưa sẵn sàng.".into())
+    }
+    fn get(&self,p:Page)->Result<&View>{self.items[p as usize].as_ref().ok_or_else(||"WMS chưa sẵn sàng.".into())}
+    pub fn show(&mut self,p:Option<Page>)->Result<()>{
+        if let Some(page)=p{self.ensure(page)?;}
+        for (i,v) in self.items.iter().enumerate(){if let Some(v)=v{v.visible(p.is_some_and(|p|p as usize==i))?;}}
+        self.shown=p;Ok(())
+    }
+    pub fn resize(&self)->Result<()>{
+        for (i,v) in self.items.iter().enumerate(){if let Some(v)=v{
+            let mut r=windows::Win32::Foundation::RECT::default();unsafe{windows::Win32::UI::WindowsAndMessaging::GetClientRect(self.parents[i],&mut r).map_err(msg)?;}
+            v.bounds(r.right,r.bottom)?;
+        }}Ok(())
+    }
+    pub fn reset_profile(&mut self)->Result<()>{
+        self.items[1]=None;self.items[2]=None;
+        let v=self.ensure(Page::Print)?;v.clear_profile(true)?;v.navigate(browser::LIST)
+    }
+    pub fn return_list(&mut self)->Result<()>{self.ensure(Page::Print)?.navigate(browser::LIST)}
+    pub fn printer_view(&mut self)->Result<&View>{self.ensure(Page::Print)}
+    pub fn set_idle(&self){
+        for v in self.items.iter().flatten(){let _=v.active(false);}
+        // Keep primary warm for the next scan. Secondary pages can sleep whenever hidden.
+        for v in self.items[1..].iter().flatten(){let _=v.suspend_idle();}
+    }
+    pub fn sleep_all(&self){for v in self.items.iter().flatten(){let _=v.suspend_idle();}}
+}
+pub enum Decision{Print,Correct,Exit}
+pub enum CorrectionDecision{Submit(u32,String),Back,Exit}
+pub struct Confirmation{pub heading:String,pub count:String,pub can_print:bool,pub total_rows:u32,pub matches:Vec<Match>,pub instructions:String}
+pub trait Operator{
+    fn status(&mut self,message:&str);
+    fn confirm(&mut self,data:&Confirmation)->Decision;
+    fn correction(&mut self,current:&str)->CorrectionDecision;
+}
+pub struct Scan{so:String,watched:Vec<String>,started:Instant,audit:SkuAudit,matches:Vec<Match>,total:u32,finished:bool,failure:Option<String>,next:Instant}
+impl Scan{
+    fn new(so:&str,watched:Vec<String>)->Self{Self{so:so.into(),watched,started:Instant::now(),audit:SkuAudit::default(),matches:vec![],total:0,finished:false,failure:None,next:Instant::now()}}
+    fn step(&mut self,view:&View,c:&AtomicBool)->Result<()>{
+        cancel(c)?;
+        if self.finished||self.failure.is_some()||Instant::now()<self.next{return Ok(());}
+        if self.started.elapsed()>=Duration::from_secs(18){self.failure=Some("SKU_TIMEOUT".into());return Ok(());}
+        self.next=Instant::now()+Duration::from_millis(140);
+        if view.source().ok().as_deref()!=Some(browser::detail(&self.so)?.as_str()){return Ok(());}
+        let raw=view.eval(&format!("window.__supraSkuAuditV1?.peek({},{}) || {{ok:false,reason:'SCRIPT_MISSING'}}",json!(self.so),json!(self.watched)));
+        let p:SkuPage=match raw.and_then(decode){Ok(p)=>p,Err(_)=>return Ok(())};
+        if !p.ok{
+            match p.reason.as_str(){
+                "SCRIPT_MISSING"=>{let _=view.eval(crate::WMS_SKU_JS);},
+                "MAIN_TAB_NOT_SELECTED"=>{let _=view.eval(&format!("window.__supraSkuAuditV1?.activate({})",json!(self.so)));},
+                "WRONG_SO_PAGE" if self.started.elapsed()<Duration::from_secs(6)=>{},
+                "SKU_COLUMNS_CHANGED"|"PAGINATION_INVALID"|"SKU_ROW_INCOMPLETE"|"SKU_CELL_EMPTY"|"WRONG_SO_PAGE"=>{self.failure=Some(safe_reason(&p.reason).into());},
+                _=>{}
+            }return Ok(());
+        }
+        if p.page_size!=100{let _=view.eval(&format!("window.__supraSkuAuditV1?.page100({})",json!(self.so)));return Ok(());}
+        if p.total<1||p.start<1||p.end<p.start{return Ok(());}
+        if p.start<=self.total{return Ok(());}
+        match self.audit.accept(workflow::Page{size:p.page_size,start:p.start,end:p.end,rows:p.rows,total:p.total,last:p.last}){
+            Ok(done)=>{self.total=p.end;self.matches.extend(p.matches);self.finished=done;}
+            Err(_)=>{self.failure=Some("PAGE_ROWS_MISMATCH".into());return Ok(());}
+        }
+        if !self.finished{
+            let v:Action=match view.eval(&format!("window.__supraSkuAuditV1?.next({})",json!(self.so))).and_then(decode){Ok(v)=>v,Err(_)=>{self.failure=Some("NEXT_FAILED".into());return Ok(());}};
+            if !v.ok{self.failure=Some("NEXT_FAILED".into());}
+        }
+        Ok(())
+    }
+}
+fn print_peek(view:&View,so:&str)->Result<PrintPeek>{
+    let v=view.eval(&format!("window.__supraTemChanV1?.peek({}) || {{ok:false,reason:'SCRIPT_MISSING'}}",json!(so)))?;
+    let p:PrintPeek=decode(v)?;
+    if p.reason=="SCRIPT_MISSING"{let _=view.eval(crate::WMS_PRINT_JS);}
+    Ok(p)
+}
+fn still(views:&Views,generation:u64,c:&AtomicBool)->Result<()>{cancel(c)?;if views.failed()||views.generation()!=generation{return Err("Phiên WMS đã thay đổi. Xác nhận SUPRA SẴN SÀNG trước khi tiếp tục.".into());}Ok(())}
+fn wait_print<F:Fn(&PrintPeek)->bool>(views:&Views,so:&str,generation:u64,c:&AtomicBool,mut scan:Option<&mut Scan>,stage:&str,seconds:u64,pred:F)->Result<PrintPeek>{
+    let v=views.get(Page::Print)?;let start=Instant::now();let mut stable:Option<Instant>=None;
+    while start.elapsed()<Duration::from_secs(seconds){
+        still(views,generation,c)?;
+        if let Some(s)=scan.as_deref_mut(){s.step(views.get(Page::Sku)?,c)?;}
+        let seq=v.sequence();
+        if let Ok(p)=print_peek(v,so){
+            if p.ok&&pred(&p){
+                if stable.is_some_and(|t|t.elapsed()>=Duration::from_millis(300)){still(views,generation,c)?;return Ok(p);}
+                if stable.is_none(){stable=Some(Instant::now());}
+            }else{stable=None;}
+        }else{stable=None;}
+        v.wait_change(seq,Duration::from_millis(350))?;
+    }Err(format!("{stage} không đạt yêu cầu trong {seconds} giây. Kiểm tra WMS."))
+}
+fn handover_peek(v:&View,so:&str,q:u32)->Result<Handover>{decode(v.eval(&format!("window.__supraHandoverV1?.peek({},{q}) || {{ok:false}}",json!(so)))?)}
+fn wait_handover<F:Fn(&Handover)->bool>(views:&Views,so:&str,q:u32,generation:u64,c:&AtomicBool,stage:&str,seconds:u64,pred:F)->Result<()>{
+    let v=views.get(Page::Correction)?;let start=Instant::now();let mut stable:Option<Instant>=None;
+    while start.elapsed()<Duration::from_secs(seconds){
+        still(views,generation,c)?;let seq=v.sequence();
+        if handover_peek(v,so,q).is_ok_and(|p|p.ok&&pred(&p)){
+            if stable.is_some_and(|t|t.elapsed()>=Duration::from_millis(300)){still(views,generation,c)?;return Ok(());}
+            if stable.is_none(){stable=Some(Instant::now());}
+        }else{stable=None;}
+        v.wait_change(seq,Duration::from_millis(350))?;
+    }Err(format!("Không xác minh được bước sửa kiện {stage} trong WMS. Dừng tự động để tránh sửa nhầm SO."))
+}
+pub struct ReviewMarker{path:PathBuf}
+impl ReviewMarker{
+    pub fn new(root:&Path)->Self{Self{path:root.join("even-operation-review.lock")}}
+    pub fn pending(&self)->bool{self.path.try_exists().unwrap_or(true)}
+    fn mark(&self)->Result<()>{
+        let mut f=fs::OpenOptions::new().write(true).create_new(true).open(&self.path).map_err(storage)?;
+        f.write_all(b"manual-review-required").map_err(storage)?;f.sync_all().map_err(storage)
+    }
+    pub fn clear(&self)->Result<()>{match fs::remove_file(&self.path){Ok(())=>Ok(()),Err(e)if e.kind()==std::io::ErrorKind::NotFound=>Ok(()),Err(e)=>Err(storage(e))}}
+}
+fn correct(views:&mut Views,so:&str,q:u32,generation:u64,c:&AtomicBool,marker:&ReviewMarker)->Result<()>{
+    still(views,generation,c)?;
+    let v=views.ensure(Page::Correction)?;v.active(true)?;v.navigate(browser::CORRECTION)?;
+    macro_rules! wait {($s:expr,$t:expr,$p:expr)=>{wait_handover(views,so,q,generation,c,$s,$t,$p)?;}}
+    macro_rules! act {($a:expr)=>{{still(views,generation,c)?;perform(views.get(Page::Correction)?,"__supraHandoverV1",$a,so,Some(q))?;}}}
+    wait!("SEARCH_READY",30,|p|p.search_input_count==1&&p.search_button_count==1);
+    act!("SEARCH_INPUT");wait!("SO_READBACK",8,|p|p.search_value_matches);
+    act!("SEARCH_CLICK");wait!("EXACT_SO_ROW",25,|p|p.row_count==1&&p.row_action_count==1);
+    act!("OPEN_UPDATE");wait!("UPDATE_DIALOG",15,|p|p.update_dialog_count==1&&p.quantity_input_count==1);
+    act!("SET_QUANTITY");wait!("QUANTITY_READBACK",8,|p|p.quantity_matches&&p.update_button_count==1);
+    still(views,generation,c)?;marker.mark()?;
+    act!("UPDATE");wait!("CONFIRMATION",15,|p|p.confirm_dialog_count==1&&p.confirm_yes_count==1);
+    act!("CONFIRM_YES");wait!("CONFIRM_CLOSED",20,|p|p.confirm_dialog_count==0&&p.update_dialog_count==0);
+    let v=views.get(Page::Correction)?;v.active(false)?;let _=v.suspend_idle();Ok(())
+}
+/// HTTP worker never takes a COM or HWND object; only local paths/validated SO.
+pub fn gather_worker(root:PathBuf,profile:PathBuf,operation:GatherOperation,c:Arc<AtomicBool>)->Result<()>{
+    let(tx,rx)=mpsc::channel();
+    thread::spawn(move||{let result=(||{
+        let g=Gather::new(root,profile).map_err(msg)?;
+        match operation{GatherOperation::Startup=>g.startup(&c).map(|_|()),GatherOperation::Login=>g.login(&c),GatherOperation::Logout=>g.logout(&c),GatherOperation::Order(so)=>g.run(&so,&c)}.map_err(msg)
+    })();let _=tx.send(result);});
+    // Even if a user cancels, do not return until the HTTP worker releases its operation lock.
+    loop{match rx.try_recv(){Ok(v)=>return v,Err(mpsc::TryRecvError::Disconnected)=>return Err("Tiến trình tập kết đã dừng.".into()),Err(mpsc::TryRecvError::Empty)=>{}}
+        browser::pump()?;thread::sleep(Duration::from_millis(15));
+    }
+}
+pub enum GatherOperation{Startup,Login,Logout,Order(String)}
+pub fn run(views:&mut Views,so:&str,generation:u64,c:Arc<AtomicBool>,operator:&mut impl Operator,profile:&Path)->Result<()>{
+    let marker=ReviewMarker::new(&views.root);
+    if marker.pending(){return Err("Thao tác trước chưa được xác minh. Kiểm tra WMS trước khi mở khóa.".into());}
+    if !workflow::valid_so(so){return Err("Mã SO không hợp lệ (5–50 ký tự A-Z, số, _ hoặc -).".into());}
+    let result=run_inner(views,so,generation,c,operator,profile,&marker);
+    views.set_idle();
+    if result.is_err()&&marker.pending(){operator.status("CẢNH BÁO · Có thể đã gửi lệnh. Kiểm tra WMS trước khi mở khóa.");}
+    result
+}
+fn run_inner(views:&mut Views,so:&str,generation:u64,c:Arc<AtomicBool>,op:&mut impl Operator,profile:&Path,marker:&ReviewMarker)->Result<()>{
+    let root=views.root.clone();let sessions=Sessions::new(root.clone());let mut store=BusinessStore::new(root.clone());
+    let mut pending:Option<(String,u32,String)>=None;
+    let mut gathered=false;
+    loop{
+        still(views,generation,&c)?;
+        op.status("ĐANG KIỂM TRA SO · Chưa in tem");
+        let url=browser::detail(so)?;
+        let v=views.ensure(Page::Print)?;v.active(true)?;v.navigate(&url)?;
+        let v=views.ensure(Page::Sku)?;v.active(true)?;v.navigate(&url)?;
+        let mut watch=store::read_watch(&root).map_err(storage)?;
+        let mut scan=Scan::new(so,watch.iter().map(|x|x.sku.clone()).collect());
+        let p=wait_print(views,so,generation,&c,Some(&mut scan),"Mở trang chi tiết / đọc trạng thái",30,|p|p.status_known&&p.tab_ready&&p.sku_known)?;
+        let gather_pending=sessions.pending(so).map_err(storage)?;
+        if p.status_valid&&gather_pending{sessions.confirm_pending(so).map_err(storage)?;}
+        if !p.status_valid&&gather_pending{return Err("SO có kết quả tập kết chưa xác minh. Kiểm tra trực tiếp WMS trước khi xử lý lại.".into());}
+        if !p.status_valid&&p.gather_eligible&&!gathered{
+            let v=views.get(Page::Sku)?;v.active(false)?;let _=v.suspend_idle();
+            op.status("ĐANG TẬP KẾT · Chưa in tem");
+            gather_worker(root.clone(),profile.into(),GatherOperation::Order(so.into()),c.clone())?;
+            still(views,generation,&c)?;
+            views.get(Page::Print)?.navigate(&url)?;
+            let verified=wait_print(views,so,generation,&c,None,"Xác minh trạng thái sau tập kết",30,|p|p.status_valid&&p.tab_ready&&p.sku_known);
+            if verified.is_err(){return Err("Đã gửi tập kết nhưng chưa xác minh được trạng thái. Kiểm tra WMS, không tập kết lại.".into());}
+            sessions.confirm_pending(so).map_err(storage)?;gathered=true;continue;
+        }
+        if !p.status_valid{return Err("SO chưa có trạng thái 'Đã lưu trữ hàng sau đóng gói'.".into());}
+        if p.sku_count<1{return Err("Không xác minh được Tổng SKU từ WMS.".into());}
+        still(views,generation,&c)?;
+        perform(views.get(Page::Print)?,"__supraTemChanV1","TAB",so,None)?;
+        wait_print(views,so,generation,&c,Some(&mut scan),"Mở THÔNG TIN KIỆN HÀNG",15,|p|p.tab_selected)?;
+        wait_print(views,so,generation,&c,Some(&mut scan),"WMS ổn định / nút in kiện hàng",25,|p|p.status_valid&&p.tab_selected&&p.print_count==1)?;
+        still(views,generation,&c)?;
+        perform(views.get(Page::Print)?,"__supraTemChanV1","OPEN_PRINT",so,None)?;
+        let p=wait_print(views,so,generation,&c,Some(&mut scan),"Mở Tùy chọn in nhãn",15,|p|p.dialog_open)?;
+        if let Some((before,quantity,reason))=pending.take(){
+            if !p.range_valid||p.total!=quantity||p.finish!=quantity||p.begin!=1{return Err("WMS chưa xác nhận số kiện vừa sửa. Hãy kiểm tra lại trên WMS; không tự in tem.".into());}
+            store.append_correction(&Correction{id:uuid::Uuid::new_v4().simple().to_string(),so:so.into(),corrected_at:now(),before_count:before,after_count:quantity,reason}).map_err(|_|"WMS đã sửa kiện nhưng không lưu được lịch sử. Kiểm tra dữ liệu máy trước khi xử lý tiếp.".to_owned())?;
+            marker.clear()?;
+        }
+        op.status("ĐANG KIỂM TRA SKU · Chưa in tem");
+        while !scan.finished&&scan.failure.is_none(){still(views,generation,&c)?;scan.step(views.get(Page::Sku)?,&c)?;sleep_pump(60)?;}
+        if !scan.finished||scan.total==0{return Err("Không hoàn tất kiểm tra SKU. Quét lại SO để thử lại; chưa gửi lệnh in.".into());}
+        let names=scan.matches.iter().map(|m|(m.sku.clone(),m.product_name.clone())).collect::<Vec<_>>();
+        // Reload before learning to avoid clobbering edits performed on another tab.
+        watch=store::read_watch(&root).map_err(storage)?;
+        if store::learn_names(&mut watch,&names,&now()).map_err(storage)?{store::write_watch(&root,&watch).map_err(storage)?;}
+        let v=views.get(Page::Sku)?;v.active(false)?;let _=v.suspend_idle();
+        let raw=if p.finish_raw.trim().is_empty(){"KHÔNG ĐỌC ĐƯỢC".into()}else{p.finish_raw.trim().to_string()};
+        let count=if p.range_valid{format!("{:02} KIỆN",p.finish)}else{format!("{raw} KIỆN")};
+        let can_print=p.printable();
+        let heading=if can_print{"XÁC NHẬN SỐ KIỆN"}else if raw.contains('.')||raw.contains(','){"SỐ KIỆN THẬP PHÂN KHÔNG HỢP LỆ"}else{"SỐ KIỆN / PHẠM VI KHÔNG HỢP LỆ"};
+        let instructions=if can_print{"Yêu cầu người lấy hàng đọc số kiện thực tế để đối chiếu.\nIn phiếu kiểm và rà soát lại đúng số kiện.\nĐúng: OK để in tem. Sai: Sửa lại số kiện."}else{"Vui lòng in phiếu kiểm và rà soát lại đúng số kiện để sửa kiện.\nPhần mềm không tự làm tròn hoặc in với số kiện không hợp lệ."};
+        let data=Confirmation{heading:heading.into(),count:count.clone(),can_print,total_rows:scan.total,matches:scan.matches,instructions:instructions.into()};
+        let confirmed_at=loop{
+            still(views,generation,&c)?;
+            match op.confirm(&data){
+                Decision::Exit=>{op.status("ĐÃ THOÁT · Không gửi lệnh in");return Ok(());}
+                Decision::Correct=>match op.correction(&count){
+                    CorrectionDecision::Back=>continue,
+                    CorrectionDecision::Exit=>{op.status("ĐÃ THOÁT · Không sửa / in tem");return Ok(());}
+                    CorrectionDecision::Submit(q,reason)=>{
+                        if !workflow::correction_valid(q,&reason){return Err("Số kiện hoặc lý do sửa không hợp lệ.".into());}
+                        let before=if p.finish_raw.trim().is_empty(){if p.finish>0{p.finish.to_string()}else{"Không đọc được".into()}}else{p.finish_raw.trim().into()};
+                        pending=Some((before,q,reason.trim().into()));
+                        op.status("ĐANG SỬA KIỆN · Chưa in tem");
+                        correct(views,so,q,generation,&c,marker)?;
+                        break None;
+                    }
+                },
+                Decision::Print=>{if !can_print{return Err("Số kiện/phạm vi WMS không hợp lệ. Không in.".into());}break Some(now());}
+            }
+        };
+        let confirmed_at=match confirmed_at{Some(t)=>t,None=>continue};
+        still(views,generation,&c)?;
+        let readback=print_peek(views.get(Page::Print)?,so)?;
+        if !readback.ok||!readback.status_valid||!readback.sku_known||!readback.dialog_open||!readback.printable()||readback.cartons()!=p.cartons(){
+            return Err("WMS thay đổi sau khi xác nhận; dừng trước lệnh in.".into());
+        }
+        still(views,generation,&c)?;op.status("ĐANG GỬI LỆNH IN · Không thao tác SO mới");
+        marker.mark()?;
+        perform(views.get(Page::Print)?,"__supraTemChanV1","PRINT_LABEL",so,None)?;
+        store.append_print(&PrintEntry{confirmed_at,so:so.into(),cartons:readback.finish}).map_err(|_|"Đã gửi lệnh in nhưng không lưu được lịch sử. Kiểm tra dữ liệu máy.".to_owned())?;
+        wait_print(views,so,generation,&c,None,"WMS xác nhận đóng hộp thoại",25,|p|!p.dialog_open)?;
+        marker.clear()?;
+        op.status("HOÀN TẤT GIAO DIỆN · Sẵn sàng nhập SO khác. Chưa xác minh tem vật lý.");
+        return Ok(());
+    }
+}
+#[cfg(test)]mod tests{use super::*;#[test]fn durable_review(){
+    let d=tempfile::tempdir().unwrap();let m=ReviewMarker::new(d.path());assert!(!m.pending());m.mark().unwrap();assert!(ReviewMarker::new(d.path()).pending());assert!(m.mark().is_err());m.clear().unwrap();assert!(!m.pending());
+}#[test]fn invalid_print_range(){
+    let p:PrintPeek=serde_json::from_value(json!({"rangeValid":true,"fullRange":true,"skuCount":1,"begin":1,"finish":2,"total":2})).unwrap();assert!(!p.printable());
+}}
