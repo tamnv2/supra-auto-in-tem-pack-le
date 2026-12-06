@@ -1,4 +1,4 @@
-# Hỗ trợ nghiệp vụ hàng chẵn — v2.0.9
+# Hỗ trợ nghiệp vụ hàng chẵn — v2.0.10
 
 **Phát triển hệ thống - tamnv2 Pick Pack 1291**
 
@@ -9,7 +9,7 @@ Công cụ Windows x64 portable viết bằng Rust, giao diện Win32 native, We
 2. Bản phát hành chính thức đã tích hợp cấu hình HY1 trong EXE; không cần nạp JSON. Tài khoản, xác thực và phiên DPAPI tại máy giữ nguyên. Không chứa mật khẩu, token hay client secret trong EXE.
 3. Mở trang đăng nhập WMS trên trình duyệt tích hợp; giữ phiên SSO còn hiệu lực. Sau đăng nhập, phần mềm tự mở bảng chọn máy in. Người dùng chọn máy in đúng rồi xác nhận SUPRA SẴN SÀNG. Quét SO và Enter. Kiểm tra SKU hoàn tất trước khi hiển thị xác nhận số kiện. Đơn 1 SKU/1 kiện tự in sau khi kiểm tra đầy đủ và không có SKU cảnh báo. Các trường hợp còn lại xác nhận số kiện; SKU cảnh báo luôn yêu cầu kiểm tra. Nếu sửa kiện phải kiểm tra số mới trên WMS.
 4. Tập kết giữ phiên HY1 đã lưu; chỉ chủ động đăng xuất trong Cài đặt → Tài khoản tập kết. Nếu hệ thống thu hồi phiên, phải đăng nhập lại chủ động.
-5. Dữ liệu giữ tại `%LOCALAPPDATA%\SupraAutoPackLe`: danh sách SKU, lịch sử in tem/sửa kiện, cài đặt và tài khoản/phiên tập kết DPAPI. Không xóa dữ liệu cũ. Sao lưu thư mục khi phần mềm đã đóng trước khi nâng cấp. Không chạy hai phiên bản đồng thời. Nếu quay lại v1.8.20 sau khi thay tài khoản trên v2, chủ động đăng xuất phiên trước.
+5. Dữ liệu mặc định giữ tại `%LOCALAPPDATA%\SupraAutoPackLe`: danh sách SKU, lịch sử in tem/sửa kiện, cài đặt và tài khoản/phiên tập kết DPAPI. Không xóa dữ liệu cũ. Cài đặt → Quản lý dữ liệu lưu trữ cho phép chuyển sang thư mục riêng trên ổ cố định NTFS. Sao lưu thư mục khi phần mềm đã đóng trước khi nâng cấp. Không chạy hai phiên bản đồng thời. Nếu quay lại v1.8.20 sau khi thay tài khoản trên v2, chủ động đăng xuất phiên trước.
 6. Không recorder, ghi hình, nhật ký kỹ thuật, gửi telemetry hoặc tự cập nhật. Kết nối chỉ dùng cho WMS/WebView2 và API tập kết được cấp phép. Lịch sử nghiệp vụ và xuất Excel do người dùng chủ động quản lý. Không đưa dữ liệu nội bộ lên GitHub.
 7. Nếu kết quả in/sửa/tập kết chưa chắc chắn, kiểm tra trực tiếp WMS và máy in trước khi mở khóa. Không tự gửi lại lệnh.
 
@@ -61,3 +61,8 @@ Giao diện 5 tab; lịch sử ngay trong In tem chẵn, tài khoản và xác t
 - Áp dụng cùng bảng màu sáng/tối cho bảng tích chọn SKU ảnh hưởng trong hộp thoại sửa kiện, giữ checkbox và khả năng chọn nhiều dòng. Kiểm thử native chuyển giao diện và giữ trạng thái chọn.
 - Chỉ phát hành một EXE Windows x64 trực tiếp; không ZIP, README, shortcut hoặc Cargo.lock đính kèm. SHA256 vẫn được xác minh trước phát hành và công bố trong ghi chú release.
 - Không đổi thư mục hoặc định dạng dữ liệu, không xóa hồ sơ WMS hay HY1. Thoát bản cũ trước khi ghi đè EXE; phiên còn hiệu lực phụ thuộc hệ thống.
+
+## v2.0.10
+- Cài đặt → Quản lý dữ liệu lưu trữ: xem đường dẫn hiện tại, dung lượng trống ổ đĩa, mở thư mục dữ liệu, số file và kích thước logic của tám nhóm dữ liệu. Chỉ quét metadata theo yêu cầu, trên luồng ưu tiên thấp, không quét lúc khởi động hoặc đang in. Hiển thị thời điểm kết quả gần nhất, đánh dấu kết quả thiếu nếu có mục không đọc được.
+- Chọn thư mục cha trên ổ cố định NTFS để tạo thư mục riêng SupraAutoPackLe, hoặc quay về mặc định. Chỉ thực hiện khi không có nghiệp vụ/khởi tạo HY1 và không có lượt chưa xác minh. Đóng WebView2, chờ tiến trình thoát, sao chép từng file theo luồng, đối chiếu SHA256, số lượng, kích thước và metadata nguồn. Không đụng dữ liệu nguồn; nếu đích là bản dự phòng được quản lý từ lần chuyển trước, lưu trữ bản đó bằng tên khác, không hợp nhất. Không chấp nhận ổ mạng, USB, junction hoặc đích đã có dữ liệu không thuộc danh sách dự phòng. Thư mục mới chỉ cho tài khoản Windows hiện tại và SYSTEM truy cập theo DACL.
+- Chỉ cập nhật vị trí cố định trong LocalAppData sau khi xác minh, sau đó tự khởi động lại. Nếu lỗi, không tự xóa nguồn, giữ vị trí cũ; nếu vị trí đã chuyển không truy cập được thì báo lỗi thay vì tạo dữ liệu rỗng. Không tự xóa các bản dự phòng, chúng vẫn chiếm dung lượng ổ cũ; người dùng có thể quản lý thủ công sau khi xác nhận dữ liệu và chính sách lưu trữ. Không chạy các bản cũ song song; v1.x/2.0.9 không hiểu đường dẫn mới. Cookie WebView2 có thể phải đăng nhập lại. Chưa nghiệm thu trên WMS thực tế hoặc đo CPU/RAM tại máy người dùng.

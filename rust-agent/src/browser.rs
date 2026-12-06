@@ -66,6 +66,7 @@ pub struct View{
 impl Drop for View{fn drop(&mut self){unsafe{let _=self.controller.Close();}}}
 fn bump(cell:&Cell<u64>){cell.set(cell.get().wrapping_add(1));}
 impl View{
+    pub fn browser_process_id(&self)->Result<u32>{let mut id=0;unsafe{self.core.BrowserProcessId(&mut id).map_err(err)?;}if id==0{return Err("Không xác định được tiến trình WebView2.".into());}Ok(id)}
     fn configure(&self)->Result<()>{
         unsafe{
             let s=self.core.Settings().map_err(err)?;

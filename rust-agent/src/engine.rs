@@ -58,6 +58,7 @@ impl Views{
         print.navigate(browser::LOGIN)?;
         Ok(s)
     }
+    pub fn browser_process_id(&self)->Result<u32>{self.get(Page::Print)?.browser_process_id()}
     pub fn generation(&self)->u64{self.env.signals().generation()}
     pub fn failed(&self)->bool{self.env.signals().failed()}
     pub fn authenticated(&self)->bool{self.items[0].as_ref().and_then(|v|v.source().ok()).is_some_and(|s|s.starts_with("https://wms-supra.winmart.vn/sft3/app/")&&!s.to_ascii_lowercase().contains("/login"))}

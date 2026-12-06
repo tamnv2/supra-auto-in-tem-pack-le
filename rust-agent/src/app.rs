@@ -1,5 +1,5 @@
 //! Native application binding. Even operation only. No recorder, logs or online updater.
-use crate::{native as n,browser::{self,Page},engine::{self,Views,Confirmation,Decision,CorrectionDecision,ReviewMarker},printer,store::{self,WatchItem,BusinessStore},session::{Sessions,Slot,Account},gather::{Gather,Profile},excel,workflow,PRODUCT_NAME,CREDIT};
+use crate::{native as n,browser::{self,Page},engine::{self,Views,Confirmation,Decision,CorrectionDecision,ReviewMarker},printer,storage,store::{self,WatchItem,BusinessStore},session::{Sessions,Slot,Account},gather::{Gather,Profile},excel,workflow,PRODUCT_NAME,CREDIT};
 use chrono::{Local,NaiveDate,SecondsFormat,Timelike};
 use std::{cell::Cell,rc::Rc,collections::HashMap,fs,path::{Path,PathBuf},os::windows::fs::OpenOptionsExt,sync::{Arc,atomic::AtomicBool,mpsc},thread,time::{Instant,Duration}};
 use windows::Win32::{Foundation::{HWND,WPARAM,LPARAM},System::Com::{CoInitializeEx,CoUninitialize,COINIT_APARTMENTTHREADED},UI::{WindowsAndMessaging::*,Input::KeyboardAndMouse::VK_RETURN}};
@@ -15,6 +15,7 @@ const SO:u16=200;const SHOW:u16=201;const READY:u16=202;const STOP:u16=203;const
 const WEB_HIDE:u16=220;const WEB_PRINT:u16=221;const WEB_CORRECTION:u16=222;const WEB_SKU:u16=223;const WEB_DONE:u16=224;const WEB_STOP:u16=225;
 const WEB_PARENTS:[u16;3]=[230,231,232];
 const THEME_AUTO:u16=245;const THEME_LIGHT:u16=246;const THEME_DARK:u16=247;const THEME_LABEL:u16=1048;
+const STORAGE:u16=248;
 const AUTOSTART:u16=240;const CLEAR_BROWSER:u16=241;const PROFILE_STATE:u16=1046;const WEB_BUSY:u16=1047;
 const HY_USER:u16=270;const HY_PASS:u16=271;const HY_SAVE:u16=272;const HY_CLEAR:u16=273;const HY_LOGIN:u16=274;const HY_LOGOUT:u16=275;
 const CLIENT_USER:u16=280;const CLIENT_PASS:u16=281;const CLIENT_SAVE:u16=282;const CLIENT_CLEAR:u16=283;const ACTIVATE:u16=284;
@@ -25,7 +26,7 @@ const INFO_FIRST:u16=330;
 const INFO_SECTIONS:[(&str,&str,&str);5]=[
 ("Mục đích & cam kết","01. MỤC ĐÍCH VÀ CAM KẾT PHI THƯƠNG MẠI","Hỗ trợ nghiệp vụ hàng chẵn là sáng kiến cá nhân của tamnv2 – Pick Pack 1291, hình thành từ nhu cầu thực tế trong công việc. Công cụ hướng tới giảm thao tác lặp lại, hỗ trợ đối chiếu thông tin SO, SKU, số kiện và chuẩn hóa lịch sử nghiệp vụ. Phần mềm không thay thế WMS, quy trình kiểm soát hoặc trách nhiệm xác nhận của người vận hành.\r\n\r\nPhần mềm được cung cấp hoàn toàn miễn phí, không nhằm mục đích thương mại, không thu phí sử dụng, không quảng cáo, không bán dữ liệu và không yêu cầu mua gói dịch vụ. Việc phát triển xuất phát từ tinh thần chủ động cải tiến công việc, không nhằm trục lợi cá nhân hoặc tạo lợi ích tài chính từ người dùng.\r\n\r\nĐây là công cụ hỗ trợ độc lập, không phải sản phẩm chính thức của doanh nghiệp hay nhà cung cấp WMS. Việc sử dụng cần phù hợp phạm vi được doanh nghiệp cho phép và không làm thay đổi chính sách quản trị, phân quyền hoặc quy trình nghiệp vụ hiện hành."),
 ("Bảo mật & riêng tư","02. BẢO MẬT VÀ QUYỀN RIÊNG TƯ","Ứng dụng không tích hợp cơ chế ghi hình màn hình, theo dõi hoạt động cá nhân, thu thập nhật ký kỹ thuật từ người dùng, quảng cáo hoặc gửi telemetry về người phát triển. Không có dịch vụ cloud riêng để nhận dữ liệu nghiệp vụ. Mã nguồn được công khai trên GitHub để có thể đối chiếu cách hoạt động; dữ liệu thực tế của kho và thông tin xác thực không được đưa vào mã nguồn công khai.\r\n\r\nThông tin tài khoản tập kết và phiên được bảo vệ bằng cơ chế DPAPI của Windows tại máy. Công cụ không đọc hoặc xuất mật khẩu đã lưu trong trình duyệt. WebView2 sử dụng hồ sơ trình duyệt riêng; người sử dụng có thể chủ động xóa dữ liệu trình duyệt trong Cài đặt. Cấu hình kết nối HY1 nhúng trong bản phát hành không phải bí mật xác thực và không chứa mật khẩu, token hoặc client secret.\r\n\r\nKhông có biện pháp bảo mật nào tuyệt đối: người dùng cần bảo vệ tài khoản Windows, không chia sẻ thông tin đăng nhập, không sao chép dữ liệu nghiệp vụ ra ngoài phạm vi cho phép và tuân thủ chính sách bảo mật của doanh nghiệp."),
-("Dữ liệu nghiệp vụ","03. DỮ LIỆU NGHIỆP VỤ VÀ LƯU TRỮ","Ứng dụng chỉ lưu tại máy những dữ liệu cần thiết để phục vụ chức năng đã công bố: lịch sử in tem (SO, số kiện, thời điểm ghi nhận), lịch sử sửa kiện (số kiện trước và sau, SKU ảnh hưởng, lý do), danh sách SKU cần kiểm tra, cài đặt và thông tin xác thực tập kết đã được bảo vệ. Thư mục nghiệp vụ nằm trong LocalAppData của tài khoản Windows.\r\n\r\nLịch sử được dùng để tra cứu, đối chiếu và xuất báo cáo Excel khi người dùng chủ động yêu cầu. Không tự động gửi các báo cáo hoặc dữ liệu đã lưu cho người phát triển. Dữ liệu trình duyệt, dữ liệu nghiệp vụ và phiên tập kết được quản lý riêng; xóa dữ liệu trình duyệt không xóa lịch sử in tem hoặc sửa kiện.\r\n\r\nLịch sử in phản ánh việc phần mềm ghi nhận lệnh nghiệp vụ, không phải chứng nhận tem đã in thành công trên máy in vật lý. Người sử dụng chịu trách nhiệm kiểm tra kết quả thực tế, lưu trữ và chia sẻ báo cáo đúng quy định. Nên sao lưu dữ liệu nghiệp vụ khi ứng dụng đã đóng trước khi nâng cấp."),
+("Dữ liệu nghiệp vụ","03. DỮ LIỆU NGHIỆP VỤ VÀ LƯU TRỮ","Ứng dụng chỉ lưu tại máy những dữ liệu cần thiết để phục vụ chức năng đã công bố: lịch sử in tem (SO, số kiện, thời điểm ghi nhận), lịch sử sửa kiện (số kiện trước và sau, SKU ảnh hưởng, lý do), danh sách SKU cần kiểm tra, cài đặt và thông tin xác thực tập kết đã được bảo vệ. Thư mục nghiệp vụ mặc định nằm trong LocalAppData của tài khoản Windows; người dùng có thể chủ động chuyển sang ổ NTFS cục bộ trong Cài đặt.\r\n\r\nLịch sử được dùng để tra cứu, đối chiếu và xuất báo cáo Excel khi người dùng chủ động yêu cầu. Không tự động gửi các báo cáo hoặc dữ liệu đã lưu cho người phát triển. Dữ liệu trình duyệt, dữ liệu nghiệp vụ và phiên tập kết được quản lý riêng; xóa dữ liệu trình duyệt không xóa lịch sử in tem hoặc sửa kiện.\r\n\r\nLịch sử in phản ánh việc phần mềm ghi nhận lệnh nghiệp vụ, không phải chứng nhận tem đã in thành công trên máy in vật lý. Người sử dụng chịu trách nhiệm kiểm tra kết quả thực tế, lưu trữ và chia sẻ báo cáo đúng quy định. Nên sao lưu dữ liệu nghiệp vụ khi ứng dụng đã đóng trước khi nâng cấp."),
 ("Kết nối & tài khoản","04. KẾT NỐI, TÀI KHOẢN VÀ PHIÊN LÀM VIỆC","Ứng dụng sử dụng WebView2 để thao tác trên WMS và kết nối API tập kết HY1 khi nghiệp vụ yêu cầu. Các kết nối này phục vụ trực tiếp công việc; phần mềm không có máy chủ riêng để đồng bộ dữ liệu, không tự gọi dịch vụ quảng cáo và không tự cập nhật. Bản phát hành được người dùng tải chủ động từ GitHub. Thành phần Windows/WebView2 và hệ thống WMS chịu chính sách riêng của nhà cung cấp và doanh nghiệp.\r\n\r\nNgười dùng đăng nhập bằng tài khoản được cấp hợp lệ, tự xác nhận máy in và chịu trách nhiệm về quyền truy cập của mình. Công cụ không cấp thêm quyền, không yêu cầu quyền quản trị Windows và không được sử dụng để vượt qua chính sách kiểm soát truy cập. Phiên tập kết được duy trì theo cơ chế đã lưu; chỉ đăng xuất theo yêu cầu hoặc khi hệ thống thu hồi phiên.\r\n\r\nNút X thu ứng dụng xuống khay hệ thống, giữ nguyên phiên và dữ liệu đang xử lý. Mở lại từ biểu tượng khay; chọn Thoát ở menu chuột phải để kết thúc khi không có nghiệp vụ đang chạy."),
 ("Minh bạch & hỗ trợ","05. MINH BẠCH, GIỚI HẠN VÀ HỖ TRỢ","Mã nguồn và các bản phát hành được công khai tại github.com/tamnv2/supra-auto-in-tem-pack-le. Mỗi bản phát hành có phiên bản và mã SHA256 để đối chiếu tính toàn vẹn. Việc công khai nhằm giúp người sử dụng và người quản lý hiểu chức năng, phạm vi xử lý và thay đổi qua từng phiên bản. Không công khai thông tin xác thực hoặc dữ liệu thực tế của người dùng.\r\n\r\nCông cụ được phát triển trên cơ sở hỗ trợ công việc, không phải cam kết dịch vụ thương mại hay bảo đảm vận hành không lỗi. Kiểm thử tự động sử dụng dữ liệu giả lập; kết quả thực tế phụ thuộc WMS, mạng, máy in và môi trường Windows. Khi lệnh chưa được xác minh, phần mềm yêu cầu đối chiếu trực tiếp thay vì tự gửi lại.\r\n\r\nMọi góp ý về giao diện, hiệu năng, bảo mật và nghiệp vụ đều được tiếp nhận nhằm cải thiện công cụ. Nếu phát hiện sai lệch, cần dừng thao tác, kiểm tra WMS và thông báo cho người phát triển; không gửi mật khẩu, token hoặc dữ liệu nội bộ lên kênh công khai.\r\n\r\nPhát triển hệ thống - tamnv2 Pick Pack 1291")
 ];
@@ -39,12 +40,12 @@ struct App{
     hwnd:HWND,controls:HashMap<u16,Widget>,page:u16,web_visible:bool,web_page:Page,
     root:PathBuf,views:Option<Views>,ready:Option<u64>,busy:bool,
     watch:Vec<WatchItem>,startup:Option<mpsc::Receiver<Result<()>>>,redirects:u8,last_redirect:Instant,printer_stage:u8,printer_started:Option<Instant>,
-    smoke:bool,aux_state:Option<Rc<Cell<(u16,bool,Page)>>>
+    smoke:bool,restart:bool,aux_state:Option<Rc<Cell<(u16,bool,Page)>>>
 }
 impl App{
     fn create(root:PathBuf,smoke:bool)->Result<Self>{
-        let hwnd=n::main_window(&format!("{PRODUCT_NAME} | 2.0.9"))?;
-        let mut a=Self{hwnd,controls:HashMap::new(),page:WEB,web_visible:true,web_page:Page::Print,root,views:None,ready:None,busy:false,watch:vec![],startup:None,redirects:0,last_redirect:Instant::now()-Duration::from_secs(5),printer_stage:0,printer_started:None,smoke,aux_state:None};
+        let hwnd=n::main_window(&format!("{PRODUCT_NAME} | 2.0.10"))?;
+        let mut a=Self{hwnd,controls:HashMap::new(),page:WEB,web_visible:true,web_page:Page::Print,root,views:None,ready:None,busy:false,watch:vec![],startup:None,redirects:0,last_redirect:Instant::now()-Duration::from_secs(5),printer_stage:0,printer_started:None,smoke,restart:false,aux_state:None};
         let mode=fs::read_to_string(a.root.join("ui-theme.txt")).ok().and_then(|v|v.trim().parse::<u16>().ok()).filter(|m|(245..=247).contains(m)).unwrap_or(THEME_AUTO);
         n::set_theme(a.hwnd,mode,Local::now().hour());a.compose()?;a.layout();a.refresh_accounts();a.refresh_watch();a.refresh_history();a.controls_state();Ok(a)
     }
@@ -66,6 +67,7 @@ impl App{
         self.l(Some(INFO),INFO_TITLE,"THÔNG TIN VÀ BẢO MẬT PHẦN MỀM",21,true,false)?;
         let h=n::checkbox(self.hwnd,"Tự chạy khi đăng nhập Windows",AUTOSTART)?;self.insert(AUTOSTART,Some(SETTINGS),h,11,true);
         self.b(Some(SETTINGS),CLEAR_BROWSER,"XÓA DỮ LIỆU TRÌNH DUYỆT")?;
+        self.b(Some(SETTINGS),STORAGE,"QUẢN LÝ DỮ LIỆU LƯU TRỮ")?;
         self.l(Some(SETTINGS),THEME_LABEL,"Giao diện",11,true,false)?;
         for (id,title) in [(THEME_AUTO,"Tự động · 06–18h"),(THEME_LIGHT,"Luôn sáng"),(THEME_DARK,"Luôn tối")]{self.b(Some(SETTINGS),id,title)?;}
         self.l(Some(SETTINGS),INFO_NOTE,"Xóa dữ liệu trình duyệt sẽ đăng xuất WMS và xóa mật khẩu WebView2 đã lưu. Lịch sử in tem, sửa kiện và tài khoản tập kết độc lập được giữ nguyên.",10,false,false)?;
@@ -170,7 +172,7 @@ impl App{
             if right{self.rect(ACTIVATE,x,s(452),col,s(36));}else{self.rect(HY_LOGIN,x,s(452),ww,s(36));self.rect(HY_LOGOUT,x+ww+gap,s(452),ww,s(36));}
             self.rect(state,x,s(492),col,s(28));
         }
-        self.rect(PROFILE_STATE,pad,s(522),body,s(26));
+        self.rect(PROFILE_STATE,pad,s(522),body,s(26));self.rect(STORAGE,pad,s(558),body,s(42));
         self.rect(SKU_TITLE,pad,top,body-s(370),s(52));
         let sw=s(118);
         for (i,id) in [SKU_ADD,SKU_EDIT,SKU_DELETE].iter().enumerate(){self.rect(*id,w-pad-3*sw-2*gap+i as i32*(sw+gap),s(73),sw,s(43));}
@@ -203,6 +205,7 @@ impl App{
         n::enable(self.h(REVIEW),review);
         n::enable(self.h(STOP),true);n::enable(self.h(WEB_STOP),self.busy);
         if self.startup.is_some(){for id in [HY_SAVE,HY_CLEAR,HY_LOGIN,HY_LOGOUT,CLIENT_SAVE,CLIENT_CLEAR,ACTIVATE]{n::enable(self.h(id),false);}}
+        n::enable(self.h(STORAGE),!self.busy&&self.startup.is_none());
         self.account_inputs_state();
         self.layout();
     }
@@ -210,7 +213,7 @@ impl App{
         self.busy=on;n::busy(on,c);
         if on{
             let state=Rc::new(Cell::new((self.page,self.web_visible,self.web_page)));self.aux_state=Some(state.clone());
-            let mut aux=Self{hwnd:self.hwnd,controls:self.controls.clone(),page:self.page,web_visible:self.web_visible,web_page:self.web_page,root:self.root.clone(),views:None,ready:None,busy:true,watch:self.watch.clone(),startup:None,redirects:0,last_redirect:Instant::now(),printer_stage:0,printer_started:None,smoke:self.smoke,aux_state:None};
+            let mut aux=Self{hwnd:self.hwnd,controls:self.controls.clone(),page:self.page,web_visible:self.web_visible,web_page:self.web_page,root:self.root.clone(),views:None,ready:None,busy:true,watch:self.watch.clone(),startup:None,redirects:0,last_redirect:Instant::now(),printer_stage:0,printer_started:None,smoke:self.smoke,restart:false,aux_state:None};
             n::auxiliary(Some(Box::new(move|id|{
                 let result=aux.aux_command(id);
                 state.set((aux.page,aux.web_visible,aux.web_page));
@@ -471,6 +474,39 @@ impl App{
         let result=worker(move||excel::corrections(&store,&path,from,to).map_err(safe));
         if !outer{self.set_busy(false,None);}let rows=result?;n::info(self.hwnd,"Xuất báo cáo sửa kiện",&format!("Đã xuất {rows} lượt sửa kiện ra Excel."));Ok(())
     }
+    fn manage_storage(&mut self)->Result<()>{
+        if self.busy||self.startup.is_some(){return Err("Đang xử lý nghiệp vụ hoặc phiên HY1. Hãy hoàn tất trước.".into());}
+        let chosen=storage_dialog(self.hwnd,&self.root,false)?;
+        let Some(target)=chosen else{return Ok(());};
+        if ReviewMarker::new(&self.root).pending(){return Err("Cần đối chiếu lượt nghiệp vụ chưa xác minh trước khi chuyển dữ liệu.".into());}
+        let loc=storage::location().map_err(|e|e.to_string())?;
+        let target=storage::validate_target(&self.root,&target,&loc).map_err(|e|e.to_string())?;
+        if !n::ask(self.hwnd,"Di chuyển dữ liệu",&format!("Thư mục đích:\n{}\n\nPhần mềm sẽ đóng WMS, sao chép và xác minh dữ liệu, rồi tự khởi động lại. Thư mục nguồn được giữ làm dự phòng; không xóa hoặc hợp nhất dữ liệu. Phiên WMS có thể cần đăng nhập lại. Chỉ thực hiện khi các bản EXE khác đã đóng. Tiếp tục?",target.display())){return Ok(());}
+        let process=if let Some(v)=&self.views{Some(storage::BrowserProcess::open(v.browser_process_id()?).map_err(safe)?)}else{None};
+        // Modal owner is disabled while WebView closes and the worker copies.
+        let mut progress=n::Modal::new(self.hwnd,"Di chuyển dữ liệu",650,180)?;
+        progress.label("Đang đóng WebView2 và xác minh dữ liệu...",930,14,true,true,15,15,600,56)?;
+        progress.label("Không tắt máy hoặc chạy phiên bản khác trong lúc di chuyển.",931,10,false,true,15,77,600,40)?;
+        n::show(progress.hwnd,true);self.ready=None;
+        unsafe{let _=KillTimer(Some(self.hwnd),1);let _=KillTimer(Some(self.hwnd),2);}
+        self.views.take();
+        let result=(||{
+            if let Some(process)=process{
+                let deadline=Instant::now()+Duration::from_secs(25);
+                loop{if process.exited().map_err(safe)?{break;}
+                    if Instant::now()>=deadline{return Err("WebView2 chưa đóng hoàn toàn. Không di chuyển dữ liệu để tránh hỏng hồ sơ trình duyệt.".into());}
+                    browser::pump()?;thread::sleep(Duration::from_millis(80));
+                }
+            }
+            let source=self.root.clone();let config=storage::config_path().map_err(safe)?;
+            storage_worker(move||{storage::low_priority();storage::relocate(&source,&target,&loc,&config).map(|_|()).map_err(|e|format!("Không di chuyển được dữ liệu: {e}. Dữ liệu nguồn vẫn giữ nguyên."))})
+        })();
+        drop(progress);n::discard_commands();
+        match result{
+            Ok(())=>{self.restart=true;Ok(())}
+            Err(e)=>{let _=self.start_browser();Err(e)}
+        }
+    }
     fn command(&mut self,id:u16)->Result<()>{
         if self.select_info(id){return Ok(());}
         if let Some(page)=nav_page(id){if self.page==page{return Ok(());}return self.activate_tab(page);}
@@ -485,6 +521,7 @@ impl App{
             WEB_DONE=>{self.hide_browser()?;self.status("Đã sửa xong trên WMS. Quét lại SO để kiểm tra số kiện và SKU.");Ok(())}
             THEME_AUTO|THEME_LIGHT|THEME_DARK=>{fs::write(self.root.join("ui-theme.txt"),id.to_string()).map_err(safe)?;n::set_theme(self.hwnd,id,Local::now().hour());Ok(())}
             AUTOSTART=>{let enabled=n::checked(self.h(AUTOSTART));if let Err(e)=set_auto(enabled){n::set_checked(self.h(AUTOSTART),auto_enabled());return Err(e);}Ok(())}
+            STORAGE=>self.manage_storage(),
             CLEAR_BROWSER=>self.reset_browser(),HY_SAVE=>self.save_account(Slot::Hy1),HY_CLEAR=>self.clear_account(Slot::Hy1),CLIENT_SAVE=>self.save_account(Slot::Client),CLIENT_CLEAR=>self.clear_account(Slot::Client),
             HY_LOGIN=>self.session_action(true),HY_LOGOUT=>self.session_action(false),ACTIVATE=>self.activation(),
             SKU_ADD|SKU_EDIT|SKU_DELETE=>self.sku_change(id),
@@ -493,6 +530,65 @@ impl App{
             HISTORY_EXPORT=>self.export_history(),_=>Ok(())
         }
     }
+}
+fn storage_dialog(owner:HWND,root:&Path,smoke:bool)->Result<Option<PathBuf>>{
+    let mut d=n::Modal::new(owner,"QUẢN LÝ DỮ LIỆU LƯU TRỮ",880,675)?;
+    d.label("QUẢN LÝ DỮ LIỆU LƯU TRỮ",930,20,true,false,18,10,824,38)?;
+    d.label("Thư mục hiện tại",931,11,true,false,18,54,824,25)?;
+    let path=n::edit(d.hwnd,&root.display().to_string(),939,11,ES_READONLY as u32,0)?;d.place(path,18,82,824,36);
+    let free=storage::free(root).map(storage::size_text).unwrap_or_else(|_|"Không xác định".into());
+    d.label(&format!("Dung lượng trống: {free} · Chỉ tính kích thước file, không tính phần cấp phát ổ đĩa"),940,10,false,false,18,124,824,27)?;
+    let total=d.label("",941,13,true,false,18,157,824,32)?;
+    let when=d.label("",942,10,false,false,18,192,824,28)?;
+    let grid=n::grid(d.hwnd,938,&[("Nhóm dữ liệu",420),("Dung lượng",190),("Số file",180)])?;d.place(grid,18,226,824,256);
+    let open=d.button("MỞ THƯ MỤC",950,18,494,196,43)?;
+    let calc=d.button("TÍNH DUNG LƯỢNG",951,224,494,196,43)?;
+    let migrate=d.button("DI CHUYỂN DỮ LIỆU",952,430,494,196,43)?;
+    let reset=d.button("VỀ MẶC ĐỊNH",953,636,494,206,43)?;
+    let close=d.button("ĐÓNG",n::EXIT,636,548,206,42)?;
+    d.label("Chọn một dòng để mở nhóm dữ liệu tương ứng. Không chọn dòng sẽ mở thư mục gốc.",943,10,false,false,18,543,605,47)?;
+    let mut snap=storage::cached(root);
+    let refresh=|snap:Option<&storage::Snapshot>|{
+        let rows=storage::GROUPS.iter().enumerate().map(|(i,name)|vec![name.to_string(),snap.map(|s|storage::size_text(s.groups[i].bytes)).unwrap_or_else(||"—".into()),snap.map(|s|s.groups[i].files.to_string()).unwrap_or_else(||"—".into())]).collect::<Vec<_>>();
+        n::grid_rows(grid,&rows);
+        n::set_text(total,&snap.map(|s|format!("Tổng dung lượng: {} · {} file",storage::size_text(s.total().bytes),s.total().files)).unwrap_or_else(||"Tổng dung lượng: Chưa tính".into()));
+        n::set_text(when,&snap.map(|s|format!("Lần tính: {}{}",s.checked_at,if s.skipped>0{format!(" · Chưa đọc được {} mục; kết quả chưa đầy đủ",s.skipped)}else{String::new()})).unwrap_or_else(||"Bấm Tính dung lượng để quét một lần.".into()));
+    };
+    refresh(snap.as_ref());
+    if smoke{if n::grid_count(grid)!=storage::GROUPS.len()||!n::grid_palette_matches(grid){return Err("UI_SMOKE_STORAGE_GRID".into());}return Ok(None);}
+    loop{
+        match d.wait(n::EXIT,None,None){
+            950=>{
+                let item=n::grid_selected(grid).and_then(|i|storage::ITEMS.get(i)).copied().unwrap_or("");
+                let p=root.join(item);
+                let mut explorer=std::process::Command::new("explorer.exe");
+                if p.is_file(){explorer.arg(format!("/select,{}",p.display()));}else{explorer.arg(if p.is_dir(){p}else{root.to_path_buf()});}
+                if explorer.spawn().is_err(){n::warn(d.hwnd,"Mở thư mục","Không mở được thư mục.");}
+            }
+            951=>{
+                for h in [open,calc,migrate,reset,close]{n::enable(h,false);}n::set_text(total,"Đang tính dung lượng...");
+                let p=root.to_path_buf();
+                let result=worker(move||{storage::low_priority();let s=storage::scan(&p).map_err(safe)?;let _=storage::save_cache(&s);Ok(s)});
+                for h in [open,calc,migrate,reset,close]{n::enable(h,true);}
+                match result{Ok(v)=>{snap=Some(v);refresh(snap.as_ref());}Err(e)=>{refresh(snap.as_ref());n::warn(d.hwnd,"Tính dung lượng",&e);}}
+            }
+            952=>{
+                let Some(parent)=n::pick_folder(d.hwnd) else{continue;};
+                return Ok(Some(parent.join("SupraAutoPackLe")));
+            }
+            953=>{let p=storage::default_root().map_err(safe)?;if p==root{n::info(d.hwnd,"Vị trí mặc định","Dữ liệu đang ở vị trí mặc định.");}else{return Ok(Some(p));}}
+            _=>return Ok(None)
+        }
+    }
+}
+fn storage_worker<T:Send+'static>(f:impl FnOnce()->Result<T>+Send+'static)->Result<T>{
+    let (tx,rx)=mpsc::channel();let task=thread::spawn(move||{let _=tx.send(f());});
+    let result=loop{
+        match rx.try_recv(){Ok(r)=>break r,Err(mpsc::TryRecvError::Disconnected)=>break Err("Không hoàn thành tác vụ lưu trữ.".into()),Err(mpsc::TryRecvError::Empty)=>{}}
+        // Never abandon an in-progress copy even if a quit message arrives.
+        let _=browser::pump();thread::sleep(Duration::from_millis(40));
+    };
+    let _=task.join();result
 }
 fn display_dt(s:&str)->String{store::timestamp(s).map(|d|d.format("%d/%m/%Y %H:%M:%S").to_string()).unwrap_or_default()}
 fn worker<T:Send+'static>(f:impl FnOnce()->Result<T>+Send+'static)->Result<T>{
@@ -627,7 +723,16 @@ pub fn run()->Result<()>{
     let result=(||{
         n::initialize()?;
         let temp=if smoke{Some(tempfile::tempdir().map_err(safe)?)}else{None};
-        let root=match temp.as_ref(){Some(t)=>t.path().to_path_buf(),None=>store::root().map_err(safe)?};
+        let _global=if smoke{None}else{
+            let path=storage::global_lock_path().map_err(safe)?;
+            match fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).share_mode(0).open(path){
+                Ok(lock)=>Some(lock),Err(e) if matches!(e.raw_os_error(),Some(32|33))=>{
+                    for _ in 0..40{if n::restore_running(){return Ok(());}thread::sleep(Duration::from_millis(50));}
+                    return Err("Phần mềm đang khởi động hoặc di chuyển dữ liệu. Không mở thêm tiến trình.".into());}
+                Err(e)=>return Err(safe(e))
+            }
+        };
+        let root=match temp.as_ref(){Some(t)=>t.path().to_path_buf(),None=>store::root().map_err(|e|e.to_string())?};
         fs::create_dir_all(&root).map_err(safe)?;
         let _lock=match fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).share_mode(0).open(root.join("even-agent-v2.lock")){
             Ok(lock)=>lock,
@@ -694,6 +799,10 @@ pub fn run()->Result<()>{
             if !n::dark(){return Err("UI_SMOKE_THEME_DARK".into());}
             n::set_theme(app.hwnd,THEME_LIGHT,0);
             if n::dark(){return Err("UI_SMOKE_THEME_LIGHT".into());}
+            storage_dialog(app.hwnd,&app.root,true)?;
+            n::set_theme(app.hwnd,THEME_DARK,12);
+            storage_dialog(app.hwnd,&app.root,true)?;
+            n::set_theme(app.hwnd,THEME_LIGHT,12);
             let mut d=n::Modal::new(app.hwnd,"Kiểm tra giao diện",480,220)?;
             d.label("CẢNH BÁO SKU",912,14,true,true,12,12,440,38)?;
             let edit=n::edit(d.hwnd,"TEST",933,13,ES_PASSWORD as u32,50)?;d.place(edit,12,56,440,48);
@@ -742,6 +851,7 @@ pub fn run()->Result<()>{
                         else{break 'main;}
                     }
                 }
+                if app.restart{break 'main;}
                 app.check_generation();app.check_startup();
             }
             let got=unsafe{GetMessageW(&mut msg,None,0,0)}.0;
@@ -751,7 +861,11 @@ pub fn run()->Result<()>{
             }else{unsafe{let _=TranslateMessage(&msg);DispatchMessageW(&msg);}}
             app.check_generation();app.check_startup();
         }
-        n::tray_remove(app.hwnd);app.views.take();unsafe{let _=DestroyWindow(app.hwnd);}Ok(())
+        let restart=app.restart;
+        n::tray_remove(app.hwnd);app.views.take();unsafe{let _=DestroyWindow(app.hwnd);}
+        drop(app);drop(_lock);drop(_global);
+        if restart{std::process::Command::new(std::env::current_exe().map_err(safe)?).spawn().map_err(|_|"Dữ liệu đã chuyển thành công. Hãy mở lại EXE để sử dụng vị trí mới.".to_string())?;}
+        Ok(())
     })();
     unsafe{CoUninitialize();}result
 }
