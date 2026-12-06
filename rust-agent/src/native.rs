@@ -172,7 +172,7 @@ fn tray_menu(hwnd:HWND){
         let mut p=POINT::default();
         if GetCursorPos(&mut p).is_ok(){
             let _=SetForegroundWindow(hwnd);
-            let command=TrackPopupMenu(menu,TPM_RIGHTBUTTON|TPM_RETURNCMD,p.x,p.y,0,hwnd,None).0 as u16;
+            let command=TrackPopupMenu(menu,TPM_RIGHTBUTTON|TPM_RETURNCMD,p.x,p.y,Some(0),hwnd,None).0 as u16;
             match command{TRAY_OPEN=>tray_restore(hwnd),TRAY_EXIT=>tray_exit(hwnd),_=>{}}
         }
         let _=DestroyMenu(menu);
@@ -280,7 +280,7 @@ pub fn grid(parent:HWND,id:u16,headers:&[(&str,i32)])->Result<HWND>{
         let mut s=wide(name);
         let c=LVCOLUMNW{mask:LVCF_TEXT|LVCF_WIDTH,cx:scale(parent,*width),pszText:PWSTR(s.as_mut_ptr()),..Default::default()};
         if send(h,LVM_INSERTCOLUMNW,i,&c as *const _ as isize)<0{return Err("Không tạo được cột bảng.".into());}
-    }Ok(h)
+    }grid_header_font(h);Ok(h)
 }
 pub fn grid_header_font(h:HWND){let header=HWND(send(h,LVM_GETHEADER,0,0) as *mut c_void);if !header.0.is_null(){font(header,11,true);}}
 pub fn grid_widths(h:HWND,widths:&[i32]){for (i,w) in widths.iter().enumerate(){send(h,LVM_SETCOLUMNWIDTH,i,(*w).max(24) as isize);}}
