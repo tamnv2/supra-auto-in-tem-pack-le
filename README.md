@@ -1,4 +1,4 @@
-# Hỗ trợ nghiệp vụ hàng chẵn — v2.0.7
+# Hỗ trợ nghiệp vụ hàng chẵn — v2.0.8
 
 **Phát triển hệ thống - tamnv2 Pick Pack 1291**
 
@@ -7,7 +7,7 @@ Công cụ Windows x64 portable viết bằng Rust, giao diện Win32 native, We
 ## Sử dụng
 1. Thoát bản cũ trước khi mở bản mới. Giải nén toàn bộ ZIP vào thư mục riêng, chạy `ho-tro-nghiep-vu-hang-chan.exe`. Không cần .NET hoặc quyền admin. Cần Microsoft Edge WebView2 Runtime (Evergreen) trên máy.
 2. Bản phát hành chính thức đã tích hợp cấu hình HY1 trong EXE; không cần nạp JSON. Tài khoản, xác thực và phiên DPAPI tại máy giữ nguyên. Không chứa mật khẩu, token hay client secret trong EXE.
-3. Đăng nhập WMS trên trình duyệt tích hợp, chọn máy in đúng rồi xác nhận SUPRA SẴN SÀNG. Quét SO và Enter. Kiểm tra SKU hoàn tất trước khi hiển thị xác nhận số kiện. Đơn 1 SKU/1 kiện tự in sau khi kiểm tra đầy đủ và không có SKU cảnh báo. Các trường hợp còn lại xác nhận số kiện; SKU cảnh báo luôn yêu cầu kiểm tra. Nếu sửa kiện phải kiểm tra số mới trên WMS.
+3. Mở trang đăng nhập WMS trên trình duyệt tích hợp; giữ phiên SSO còn hiệu lực. Sau đăng nhập, phần mềm tự mở bảng chọn máy in. Người dùng chọn máy in đúng rồi xác nhận SUPRA SẴN SÀNG. Quét SO và Enter. Kiểm tra SKU hoàn tất trước khi hiển thị xác nhận số kiện. Đơn 1 SKU/1 kiện tự in sau khi kiểm tra đầy đủ và không có SKU cảnh báo. Các trường hợp còn lại xác nhận số kiện; SKU cảnh báo luôn yêu cầu kiểm tra. Nếu sửa kiện phải kiểm tra số mới trên WMS.
 4. Tập kết giữ phiên HY1 đã lưu; chỉ chủ động đăng xuất trong Cài đặt → Tài khoản tập kết. Nếu hệ thống thu hồi phiên, phải đăng nhập lại chủ động.
 5. Dữ liệu giữ tại `%LOCALAPPDATA%\SupraAutoPackLe`: danh sách SKU, lịch sử in tem/sửa kiện, cài đặt và tài khoản/phiên tập kết DPAPI. Không xóa dữ liệu cũ. Sao lưu thư mục khi phần mềm đã đóng trước khi nâng cấp. Không chạy hai phiên bản đồng thời. Nếu quay lại v1.8.20 sau khi thay tài khoản trên v2, chủ động đăng xuất phiên trước.
 6. Không recorder, ghi hình, nhật ký kỹ thuật, gửi telemetry hoặc tự cập nhật. Kết nối chỉ dùng cho WMS/WebView2 và API tập kết được cấp phép. Lịch sử nghiệp vụ và xuất Excel do người dùng chủ động quản lý. Không đưa dữ liệu nội bộ lên GitHub.
@@ -50,3 +50,9 @@ Giao diện 5 tab; lịch sử ngay trong In tem chẵn, tài khoản và xác t
 - Khắc phục lỗi ô nhập SO vẫn khóa sau khi xác nhận SUPRA SẴN SÀNG. Đồng bộ trạng thái nút/ô nhập độc lập với bố cục tab, giữ tối ưu vẽ lại của v2.0.6.
 - Nếu phiên HY1 đang khởi tạo, hiển thị rõ trạng thái chờ và tự mở ô SO khi hoàn tất; vẫn giữ khóa nghiệp vụ đang chạy, phiên WMS thay đổi và lệnh chưa xác minh.
 - Bổ sung kiểm thử Win32 mở/khóa SO, giữ trạng thái khi đổi tab và khóa an toàn. Kiểm thử WMS/máy in thực tế vẫn riêng.
+
+## v2.0.8
+- Khởi động từ trang đăng nhập auth-supra; không xóa cookie/phiên WebView2 khi mở bình thường. Sau khi nhận diện WMS đã xác thực, mở Thiết lập máy in và dừng tại bảng CHỌN MÁY IN; không tự chọn/lưu/in. Nếu không mở được, thông báo để thao tác trực tiếp.
+- Giao diện Tự động (06:00–18:00 sáng; 18:00–06:00 tối theo giờ máy), Luôn sáng, Luôn tối; lưu cài đặt tại máy. Chỉ đổi màu UI native, không tải lại WMS hoặc dữ liệu nghiệp vụ. WMS và một số điều khiển hệ thống do Windows quản lý có thể giữ màu riêng.
+- Bảng lịch sử và SKU tối dịu: nền xanh than, chữ xám sáng, tiêu đề đậm nền tối, hàng xen nhẹ, bỏ lưới sáng; giữ chọn hàng, cuộn, sửa SKU và cảnh báo nghiệp vụ. Cải thiện nhãn tab thông tin và ô ngày ở trạng thái không nhập.
+- Kiểm thử CI không thay thế nghiệm thu SSO, mở hộp thoại thật, in tem và giao diện trên Windows thực tế.
