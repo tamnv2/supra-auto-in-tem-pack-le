@@ -5,7 +5,7 @@ use std::{collections::{HashMap,HashSet},fs::{self,OpenOptions},io::{self,BufRea
 use crate::workflow::{valid_code,valid_so};
 fn invalid() -> io::Error { io::Error::new(io::ErrorKind::InvalidData,"Dữ liệu nghiệp vụ không hợp lệ.") }
 fn json_err(_:serde_json::Error)->io::Error { invalid() }
-fn timestamp(value:&str)->io::Result<NaiveDateTime> {
+pub(crate) fn timestamp(value:&str)->io::Result<NaiveDateTime> {
     value.parse::<NaiveDateTime>().or_else(|_| chrono::DateTime::parse_from_rfc3339(value).map(|t|t.naive_local())).map_err(|_|invalid())
 }
 fn lines<T:DeserializeOwned>(path:&Path)->io::Result<Vec<T>> {
@@ -70,6 +70,17 @@ pub fn read_watch(root:&Path)->io::Result<Vec<WatchItem>>{
     let mut seen=HashSet::new();
     for row in &rows{let sku=normalize(&row.sku);if !valid_code(&sku,1)||!seen.insert(sku){return Err(invalid());}timestamp(&row.added_at)?;timestamp(&row.updated_at)?;}
     rows.sort_by_key(|r|timestamp(&r.added_at).ok());Ok(rows)
+}
+/// Atomically replace the SKU file without touching other business data.
+pub fn write_watch(root:&Path,rows:&[WatchItem])->io::Result<()> {
+    let mut seen=HashSet::new();
+    for r in rows{let sku=normalize(&r.sku);if !valid_code(&sku,1)||!seen.insert(sku){return Err(invalid());}timestamp(&r.added_at)?;timestamp(&r.updated_at)?;}
+    fs::create_dir_all(root)?;
+    let mut temp=tempfile::NamedTempFile::new_in(root)?;
+    serde_json::to_writer_pretty(temp.as_file_mut(),rows).map_err(json_err)?;
+    temp.as_file_mut().sync_all()?;
+    temp.persist(root.join("sku-watch.json")).map_err(|e|e.error)?;
+    Ok(())
 }
 /// Prepare CRUD updates in memory. Caller must persist atomically and invalidate cache after failure.
 pub fn add_watch(rows:&mut Vec<WatchItem>,sku:&str,now:&str)->io::Result<()>{

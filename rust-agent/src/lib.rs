@@ -8,3 +8,7 @@ pub const WMS_PRINT_JS: &str = include_str!("../wms/print.js");
 pub const WMS_SKU_JS: &str = include_str!("../wms/sku.js");
 pub const WMS_CORRECTION_JS: &str = include_str!("../wms/correction.js");
 pub const WMS_PRINTER_JS: &str = include_str!("../wms/printer.js");
+
+pub mod excel;
+#[cfg(windows)]
+pub mod protected;
