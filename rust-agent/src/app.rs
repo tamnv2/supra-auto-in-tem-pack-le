@@ -226,7 +226,7 @@ impl App{
     }
     fn activate_tab(&mut self,page:u16)->Result<()>{
         if page==WEB{self.web_visible=true;}
-        self.page=page;self.layout();
+        self.page=page;n::set_text(self.h(SHOW),if self.web_visible{"ẨN TRÌNH DUYỆT"}else{"HIỆN TRÌNH DUYỆT"});self.layout();
         if let Some(v)=self.views.as_mut(){v.show(if page==WEB{Some(self.web_page)}else{None})?;if page!=WEB{v.set_idle();}}
         if page==EVEN{n::focus(self.h(SO));}
         if page!=WEB{unsafe{SetTimer(Some(self.hwnd),2,60_000,None);}}else{unsafe{let _=KillTimer(Some(self.hwnd),2);}}
@@ -437,7 +437,7 @@ impl App{
     }
     fn command(&mut self,id:u16)->Result<()>{
         if self.select_info(id){return Ok(());}
-        if let Some(page)=nav_page(id){return self.activate_tab(page);}
+        if let Some(page)=nav_page(id){if self.page==page{return Ok(());}return self.activate_tab(page);}
         match id{
             SO=>self.print(),SHOW=>if self.web_visible{self.hide_browser()}else{self.reveal()},READY=>self.manual_ready(),STOP=>{n::toast(self.hwnd,"Không có lượt in tem tự động đang chạy.");Ok(())},
             REVIEW=>self.review(),EXPORT_CORRECTION=>self.export_correction(),
