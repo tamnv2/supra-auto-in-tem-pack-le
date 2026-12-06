@@ -18,6 +18,16 @@ const RESTORE_MESSAGE:u32=WM_APP+21;
 const TRAY_OPEN:u16=740;const TRAY_EXIT:u16=741;const TRAY_FALLBACK_EXIT:usize=0x1fe0;
 pub const CORRECTION_OTHER:u16=936;pub const CORRECTION_REASON:u16=935;
 pub const COLOR_NAVY:u32=0x1a2b45;pub const COLOR_BG:u32=0xf7f9fc;pub const COLOR_BLUE:u32=0x1e66af;
+#[link(name="uxtheme")]extern "system"{fn SetWindowTheme(hwnd:HWND,app:*const u16,id:*const u16)->i32;}
+#[link(name="dwmapi")]extern "system"{fn DwmSetWindowAttribute(hwnd:HWND,attribute:u32,value:*const i32,size:u32)->i32;}
+// Documented common-control subclass API, no undocumented dark-mode ordinals.
+#[link(name="comctl32")]extern "system"{
+    #[link_name="SetWindowSubclass"]fn install_subclass(hwnd:HWND,proc:unsafe extern "system" fn(HWND,u32,WPARAM,LPARAM,usize,usize)->LRESULT,id:usize,data:usize)->i32;
+    #[link_name="DefSubclassProc"]fn next_subclass(hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->LRESULT;
+    #[link_name="RemoveWindowSubclass"]fn remove_subclass(hwnd:HWND,proc:unsafe extern "system" fn(HWND,u32,WPARAM,LPARAM,usize,usize)->LRESULT,id:usize)->i32;
+}
+const GRID_BG:u32=0x182331;const GRID_ALT:u32=0x1b2735;const GRID_HEADER:u32=0x233140;
+const GRID_TEXT:u32=0xc8d3df;const GRID_HEADER_TEXT:u32=0xd6e0eb;const GRID_LINE:u32=0x304050;const GRID_SELECTION:u32=0x294865;
 pub const COLOR_GREEN:u32=0x17844b;pub const COLOR_RED:u32=0xb13131;pub const COLOR_GRAY:u32=0x646e78;pub const COLOR_AMBER:u32=0xa65b09;
 fn color(rgb:u32)->COLORREF{COLORREF(((rgb>>16)&255)|(rgb&0xff00)|((rgb&255)<<16))}
 pub fn wide(s:&str)->Vec<u16>{s.encode_utf16().chain(Some(0)).collect()}
@@ -38,7 +48,9 @@ thread_local!{
     static AUX:RefCell<Option<Box<dyn FnMut(u16)>>>=RefCell::new(None);
     static TOAST:Cell<HWND>=const{Cell::new(HWND(std::ptr::null_mut()))};
     static BRUSHES:RefCell<HashMap<u32,HBRUSH>>=RefCell::new(HashMap::new());
-    static BG:Cell<HBRUSH>=const{Cell::new(HBRUSH(std::ptr::null_mut()))};
+    static DARK:Cell<bool>=const{Cell::new(false)};
+    static THEME_MODE:Cell<u16>=const{Cell::new(245)};
+    static THEME_CHILDREN:RefCell<HashMap<usize,String>>=RefCell::new(HashMap::new());
     static EDIT_FRAMES:RefCell<HashMap<usize,HWND>>=RefCell::new(HashMap::new());
 }
 fn enqueue(event:Event){EVENTS.with(|q|q.borrow_mut().push_back(event));}
@@ -98,7 +110,97 @@ pub fn request_stop(owner:HWND){
     toast(owner,"ĐÃ YÊU CẦU DỪNG IN TEM\nNếu lệnh đã gửi, kiểm tra WMS/máy in; không tự in lại.");
 }
 fn brush(rgb:u32)->HBRUSH{BRUSHES.with(|b|*b.borrow_mut().entry(rgb).or_insert_with(||unsafe{CreateSolidBrush(color(rgb))}))}
-fn background()->HBRUSH{BG.with(|b|{if b.get().0.is_null(){b.set(unsafe{CreateSolidBrush(color(COLOR_BG))});}b.get()})}
+pub fn dark()->bool{DARK.with(|d|d.get())}
+pub fn theme_mode()->u16{THEME_MODE.with(|d|d.get())}
+fn background()->HBRUSH{brush(if dark(){0x151c28}else{COLOR_BG})}
+fn field_palette(on:bool)->(u32,u32){if dark(){if on{(0xe7edf5,0x202b3c)}else{(0x8291a5,0x263140)}}else if on{(COLOR_NAVY,0xffffff)}else{(0x6e7681,0xe7edf5)}}
+fn title_theme(hwnd:HWND){let v=if dark(){1i32}else{0};unsafe{let _=DwmSetWindowAttribute(hwnd,20,&v,4);}}
+fn normal_grid(hwnd:HWND)->bool{matches!(unsafe{GetDlgCtrlID(hwnd)},310|323)}
+fn paint_grid_header(hwnd:HWND,dc:HDC){
+    let mut area=RECT::default();unsafe{let _=GetClientRect(hwnd,&mut area);FillRect(dc,&area,brush(GRID_HEADER));SetBkMode(dc,TRANSPARENT);SetTextColor(dc,color(GRID_HEADER_TEXT));}
+    let f=font_handle(unsafe{GetDpiForWindow(hwnd)}.max(96),11,true);
+    let prev=unsafe{SelectObject(dc,HGDIOBJ(f.0))};
+    let count=send(hwnd,HDM_GETITEMCOUNT,0,0).max(0) as usize;
+    for i in 0..count{
+        let mut rect=RECT::default();if send(hwnd,HDM_GETITEMRECT,i,&mut rect as *mut _ as isize)==0{continue;}
+        let mut buf=[0u16;256];
+        let mut item=HDITEMW{mask:HDI_TEXT,pszText:PWSTR(buf.as_mut_ptr()),cchTextMax:buf.len() as i32,..Default::default()};
+        if send(hwnd,HDM_GETITEMW,i,&mut item as *mut _ as isize)==0{continue;}
+        let sep=RECT{left:rect.right-1,top:rect.top,right:rect.right,bottom:rect.bottom};
+        unsafe{FillRect(dc,&sep,brush(GRID_LINE));}
+        rect.left+=scale(hwnd,7);rect.right-=scale(hwnd,5);
+        let len=buf.iter().position(|&c|c==0).unwrap_or(buf.len());
+        unsafe{DrawTextW(dc,&mut buf[..len],&mut rect,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);}
+    }
+    let bottom=RECT{left:area.left,top:area.bottom-1,right:area.right,bottom:area.bottom};
+    unsafe{FillRect(dc,&bottom,brush(GRID_LINE));if !prev.0.is_null(){let _=SelectObject(dc,prev);}}
+}
+unsafe extern "system" fn header_proc(hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM,id:usize,_:usize)->LRESULT{
+    if msg==WM_NCDESTROY{let _=remove_subclass(hwnd,header_proc,id);return next_subclass(hwnd,msg,w,l);}
+    if dark(){
+        match msg{
+            WM_ERASEBKGND=>return LRESULT(1),
+            WM_PAINT=>{let mut ps=PAINTSTRUCT::default();let dc=BeginPaint(hwnd,&mut ps);paint_grid_header(hwnd,dc);let _=EndPaint(hwnd,&ps);return LRESULT(0);}
+            WM_PRINTCLIENT=>{paint_grid_header(hwnd,HDC(w.0 as *mut c_void));return LRESULT(0);}
+            _=>{}
+        }
+    }
+    next_subclass(hwnd,msg,w,l)
+}
+fn date_calendar_palette(hwnd:HWND){
+    // Calendar palette uses documented MCM/DTM colors; Windows may retain
+    // system chrome for its interactive dropdown on some OS versions.
+    let (fg,bg,head)=if dark(){(GRID_TEXT,GRID_BG,GRID_HEADER)}else{(COLOR_NAVY,0xffffff,0xe7edf5)};
+    for (part,rgb) in [(0,bg),(1,fg),(2,head),(3,fg),(4,bg),(5,0x8291a5)]{send(hwnd,DTM_SETMCCOLOR,part,color(rgb).0 as isize);}
+}
+fn paint_date(hwnd:HWND,dc:HDC){
+    let mut r=RECT::default();unsafe{let _=GetClientRect(hwnd,&mut r);FillRect(dc,&r,brush(GRID_BG));FrameRect(dc,&r,brush(GRID_LINE));}
+    let button=RECT{left:r.right-scale(hwnd,28),top:r.top+1,right:r.right-1,bottom:r.bottom-1};
+    unsafe{FillRect(dc,&button,brush(GRID_HEADER));SetBkMode(dc,TRANSPARENT);SetTextColor(dc,color(GRID_TEXT));}
+    let prev=unsafe{SelectObject(dc,HGDIOBJ(font_handle(GetDpiForWindow(hwnd).max(96),11,false).0))};
+    let mut txt=wide(&get_date(hwnd).map(|d|d.format("%d/%m/%Y").to_string()).unwrap_or_default());
+    r.left+=scale(hwnd,7);r.right=button.left;
+    let mut br=button;let mut arrow=wide("▾");
+    unsafe{DrawTextW(dc,&mut txt,&mut r,DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX);DrawTextW(dc,&mut arrow,&mut br,DT_SINGLELINE|DT_CENTER|DT_VCENTER|DT_NOPREFIX);if !prev.0.is_null(){let _=SelectObject(dc,prev);}}
+}
+unsafe extern "system" fn date_proc(hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM,id:usize,_:usize)->LRESULT{
+    if msg==WM_NCDESTROY{let _=remove_subclass(hwnd,date_proc,id);return next_subclass(hwnd,msg,w,l);}
+    // Keep the native segmented date editor during keyboard focus.
+    if dark()&&GetFocus()!=hwnd{
+        match msg{
+            WM_ERASEBKGND=>return LRESULT(1),
+            WM_PAINT=>{let mut ps=PAINTSTRUCT::default();let dc=BeginPaint(hwnd,&mut ps);paint_date(hwnd,dc);let _=EndPaint(hwnd,&ps);return LRESULT(0);}
+            WM_PRINTCLIENT=>{paint_date(hwnd,HDC(w.0 as *mut c_void));return LRESULT(0);}
+            _=>{}
+        }
+    }
+    let result=next_subclass(hwnd,msg,w,l);
+    if matches!(msg,WM_SETFOCUS|WM_KILLFOCUS|DTM_SETSYSTEMTIME){invalidate(hwnd);}
+    result
+}
+fn apply_child_theme(hwnd:HWND,class:&str){
+    let name=wide(if dark(){"DarkMode_Explorer"}else{"Explorer"});
+    unsafe{let _=SetWindowTheme(hwnd,name.as_ptr(),std::ptr::null());}
+    if class=="SysListView32"{
+        let (fg,bg)=if dark()&&normal_grid(hwnd){(GRID_TEXT,GRID_BG)}else if unsafe{GetDlgCtrlID(hwnd)}==932{if dark(){(0xffc5c5,0x3b242b)}else{(0x991b1b,0xfee2e2)}}else{field_palette(true)};
+        if normal_grid(hwnd){send(hwnd,LVM_SETEXTENDEDLISTVIEWSTYLE,LVS_EX_GRIDLINES as usize,if dark(){0}else{LVS_EX_GRIDLINES as isize});}
+        send(hwnd,LVM_SETBKCOLOR,0,color(bg).0 as isize);
+        send(hwnd,LVM_SETTEXTBKCOLOR,0,color(bg).0 as isize);
+        send(hwnd,LVM_SETTEXTCOLOR,0,color(fg).0 as isize);
+        let header=HWND(send(hwnd,LVM_GETHEADER,0,0) as *mut c_void);
+        if !header.0.is_null(){unsafe{let _=SetWindowTheme(header,name.as_ptr(),std::ptr::null());if normal_grid(hwnd){let _=install_subclass(header,header_proc,1,0);}}grid_header_font(hwnd);invalidate(header);}
+    }
+    if class=="SysDateTimePick32"{date_calendar_palette(hwnd);unsafe{let _=install_subclass(hwnd,date_proc,2,0);}}
+    invalidate(hwnd);
+}
+pub fn set_theme(hwnd:HWND,mode:u16,hour:u32){
+    THEME_MODE.with(|m|m.set(mode));
+    let next=mode==247||(mode==245&&(hour<6||hour>=18));
+    DARK.with(|d|d.set(next));
+    title_theme(hwnd);
+    THEME_CHILDREN.with(|c|{let mut c=c.borrow_mut();c.retain(|id,class|{let h=HWND(*id as *mut c_void);if !unsafe{IsWindow(Some(h))}.as_bool(){return false;}apply_child_theme(h,class);true});});
+    unsafe{let _=RedrawWindow(Some(hwnd),None,None,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN|RDW_UPDATENOW);}
+}
 pub fn initialize()->Result<()>{
     unsafe{
         let controls=INITCOMMONCONTROLSEX{dwSize:std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32,dwICC:ICC_LISTVIEW_CLASSES|ICC_DATE_CLASSES|ICC_STANDARD_CLASSES};
@@ -260,7 +362,7 @@ pub fn font(hwnd:HWND,pt:i32,bold:bool){let f=font_handle(unsafe{GetDpiForWindow
 pub fn child(parent:HWND,class:&str,text:&str,id:u16,style:WINDOW_STYLE,ex:WINDOW_EX_STYLE,pt:i32,bold:bool)->Result<HWND>{
     let c=wide(class);let t=wide(text);
     let hwnd=unsafe{CreateWindowExW(ex,PCWSTR(c.as_ptr()),PCWSTR(t.as_ptr()),WS_CHILD|style,0,0,1,1,Some(parent),Some(HMENU(id as usize as *mut c_void)),Some(instance()?),None).map_err(failure)?};
-    font(hwnd,pt,bold);Ok(hwnd)
+    font(hwnd,pt,bold);THEME_CHILDREN.with(|c|{c.borrow_mut().insert(hwnd.0 as usize,class.into());});apply_child_theme(hwnd,class);Ok(hwnd)
 }
 pub fn label(parent:HWND,text:&str,id:u16,pt:i32,bold:bool,center:bool)->Result<HWND>{
     child(parent,"STATIC",text,id,WINDOW_STYLE(0x000d|if center{0x0200}else{0}),WINDOW_EX_STYLE(0),pt,bold)
@@ -307,7 +409,7 @@ pub fn grid(parent:HWND,id:u16,headers:&[(&str,i32)])->Result<HWND>{
         let mut s=wide(name);
         let c=LVCOLUMNW{mask:LVCF_TEXT|LVCF_WIDTH,cx:scale(parent,*width),pszText:PWSTR(s.as_mut_ptr()),..Default::default()};
         if send(h,LVM_INSERTCOLUMNW,i,&c as *const _ as isize)<0{return Err("Không tạo được cột bảng.".into());}
-    }grid_header_font(h);Ok(h)
+    }apply_child_theme(h,"SysListView32");grid_header_font(h);Ok(h)
 }
 pub fn grid_header_font(h:HWND){let header=HWND(send(h,LVM_GETHEADER,0,0) as *mut c_void);if !header.0.is_null(){font(header,11,true);}}
 pub fn grid_widths(h:HWND,widths:&[i32]){for (i,w) in widths.iter().enumerate(){let width=(*w).max(24) as isize;if send(h,LVM_GETCOLUMNWIDTH,i,0)!=width{send(h,LVM_SETCOLUMNWIDTH,i,width);}}}
@@ -335,9 +437,10 @@ pub fn warning_grid(hwnd:HWND){
     // Hide the system header; the app paints a matching pink header separately.
     unsafe{let style=GetWindowLongW(hwnd,GWL_STYLE);SetWindowLongW(hwnd,GWL_STYLE,style|0x4000);let ex=GetWindowLongW(hwnd,GWL_EXSTYLE);SetWindowLongW(hwnd,GWL_EXSTYLE,ex & !0x0200);let _=SetWindowPos(hwnd,None,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED);}
     send(hwnd,LVM_SETEXTENDEDLISTVIEWSTYLE,0,0);
-    send(hwnd,LVM_SETBKCOLOR,0,color(0xfee2e2).0 as isize);
-    send(hwnd,LVM_SETTEXTBKCOLOR,0,color(0xfee2e2).0 as isize);
-    send(hwnd,LVM_SETTEXTCOLOR,0,color(0x991b1b).0 as isize);
+    let (fg,bg)=if dark(){(0xffc5c5,0x3b242b)}else{(0x991b1b,0xfee2e2)};
+    send(hwnd,LVM_SETBKCOLOR,0,color(bg).0 as isize);
+    send(hwnd,LVM_SETTEXTBKCOLOR,0,color(bg).0 as isize);
+    send(hwnd,LVM_SETTEXTCOLOR,0,color(fg).0 as isize);
     font(hwnd,13,false);
 }
 pub fn save_file(owner:HWND,title:&str,name:&str)->Option<PathBuf>{
@@ -349,6 +452,24 @@ pub fn save_file(owner:HWND,title:&str,name:&str)->Option<PathBuf>{
     Some(PathBuf::from(String::from_utf16_lossy(&filename[..end])))
 }
 fn label_colors(id:u16,text:&str)->(u32,u32){
+    if dark(){
+        return match id{
+            910|913|922=>(0x9ce9bc,0x18382d),
+            911|912=>(0xffffff,0xb91c1c),
+            915|916..=921|923=>(0xffc5c5,0x3b242b),
+            914=>(0xffdc9c,0x423321),
+            924=>(0xffffff,COLOR_GREEN),925=>(0xffffff,COLOR_RED),926=>(0xffffff,COLOR_AMBER),
+            1060=>(0xffffff,0x24558a),
+            1035|1045 if text.starts_with("Đã")||text.starts_with("Máy đã")=>(0x9ce9bc,0x18382d),
+            1003 if text.starts_with("CẢNH BÁO")||text.starts_with("LỖI")=>(0xffffff,0xb91c1c),
+            1003 if text.starts_with("ĐANG")||text.starts_with("THIẾT LẬP")=>(0xb8d8ff,0x223953),
+            1003 if text.starts_with("ĐÃ DỪNG")||text.starts_with("ĐÃ THOÁT")=>(0xffdc9c,0x423321),
+            1003 if text.starts_with("SẴN SÀNG")||text.starts_with("SUPRA SẴN SÀNG")||text.starts_with("HOÀN TẤT")=>(0x9ce9bc,0x18382d),
+            1003=>(0xb9c6d6,0x263140),
+            190=>(0x9eacc0,0x151c28),
+            _=>(0xe7edf5,0x151c28)
+        }
+    }
     match id{
         910|913=>(0x064e3b,0xd1fae5),
         911|912=>(0xffffff,0xb91c1c),
@@ -421,7 +542,21 @@ fn common_proc(_hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->Option<LRESULT>{
         }
         WM_NOTIFY if l.0!=0=>{
             let header=unsafe{&*(l.0 as *const NMHDR)};
-            if header.idFrom!=932||header.code!=NM_CUSTOMDRAW{return None;}
+            if header.code!=NM_CUSTOMDRAW{return None;}
+            if dark()&&normal_grid(header.hwndFrom){
+                let cd=unsafe{&mut *(l.0 as *mut NMLVCUSTOMDRAW)};
+                return match cd.nmcd.dwDrawStage.0{
+                    1=>Some(LRESULT(0x20)),
+                    0x00010001=>{
+                        let selected=send(header.hwndFrom,LVM_GETITEMSTATE,cd.nmcd.dwItemSpec,LVIS_SELECTED.0 as isize)&LVIS_SELECTED.0 as isize!=0;
+                        cd.clrText=color(if selected{0xe5edf7}else{GRID_TEXT});
+                        cd.clrTextBk=color(if selected{GRID_SELECTION}else if cd.nmcd.dwItemSpec%2==0{GRID_BG}else{GRID_ALT});
+                        Some(LRESULT(2))
+                    }
+                    _=>Some(LRESULT(0))
+                };
+            }
+            if header.idFrom!=932{return None;}
             let cd=unsafe{&mut *(l.0 as *mut NMLVCUSTOMDRAW)};
             match cd.nmcd.dwDrawStage.0{
                 1=>Some(LRESULT(0x20)),
@@ -433,7 +568,7 @@ fn common_proc(_hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->Option<LRESULT>{
                         unsafe{let _=SelectObject(cd.nmcd.hdc,HGDIOBJ(f.0));}
                         Some(LRESULT(2))
                     }else{
-                        cd.clrText=color(0x991b1b);cd.clrTextBk=color(0xfee2e2);
+                        cd.clrText=color(if dark(){0xffc5c5}else{0x991b1b});cd.clrTextBk=color(if dark(){0x3b242b}else{0xfee2e2});
                         let f=font_handle(unsafe{GetDpiForWindow(header.hwndFrom)}.max(96),13,false);
                         unsafe{let _=SelectObject(cd.nmcd.hdc,HGDIOBJ(f.0));}
                         Some(LRESULT(2))
@@ -449,18 +584,18 @@ fn common_proc(_hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->Option<LRESULT>{
             if id==190||id>=1000||(910..999).contains(&id){draw_label(d,id);return Some(LRESULT(1));}
             let disabled=(d.itemState.0&ODS_DISABLED.0)!=0;
             let main_nav=(NAV_BASE..NAV_BASE+7).contains(&id);
-            let info_nav=(330..335).contains(&id);let nav=main_nav||info_nav;
-            let chosen=if info_nav{ACTIVE_INFO.with(|x|x.get()==id)}else{ACTIVE_NAV.with(|x|x.get()==id)};
+            let info_nav=(330..335).contains(&id);let theme_nav=(245..=247).contains(&id);let nav=main_nav||info_nav||theme_nav;
+            let chosen=if theme_nav{theme_mode()==id}else if info_nav{ACTIVE_INFO.with(|x|x.get()==id)}else{ACTIVE_NAV.with(|x|x.get()==id)};
             let ready_badge=id==202&&disabled&&get_text(d.hwndItem)=="SUPRA ĐÃ SẴN SÀNG";
             let caption=get_text(d.hwndItem);
-            let base=if ready_badge{COLOR_GREEN}else if disabled{0xd8dce2}else if nav{if chosen{COLOR_NAVY}else{0xe7edf5}}else{action_color(id,&caption)};
-            let text_color=if ready_badge{0xffffff}else if disabled{0x6e7681}else if nav&&!chosen{0x1e2d44}else{0xffffff};
+            let base=if ready_badge{COLOR_GREEN}else if disabled{if dark(){0x263140}else{0xd8dce2}}else if nav{if chosen{if dark(){0x24558a}else{COLOR_NAVY}}else if dark(){0x202b3c}else{0xe7edf5}}else{action_color(id,&caption)};
+            let text_color=if ready_badge{0xffffff}else if disabled{if dark(){0x8291a5}else{0x6e7681}}else if nav&&!chosen{if dark(){0xe7edf5}else{0x1e2d44}}else{0xffffff};
             let base=if !disabled&&(d.itemState.0&ODS_SELECTED.0)!=0{shade(base)}else{base};
             unsafe{
                 let brush=CreateSolidBrush(color(base));FillRect(d.hDC,&d.rcItem,brush);let _=DeleteObject(HGDIOBJ(brush.0));
                 SetBkMode(d.hDC,TRANSPARENT);SetTextColor(d.hDC,color(text_color));
                 let dpi=GetDpiForWindow(d.hwndItem).max(96);
-                let f=font_handle(dpi,if main_nav{12}else if info_nav{11}else{10},true);let previous=SelectObject(d.hDC,HGDIOBJ(f.0));
+                let f=font_handle(dpi,if main_nav{if id==106{10}else{12}}else if info_nav{11}else{10},true);let previous=SelectObject(d.hDC,HGDIOBJ(f.0));
                 let mut text=wide(&caption);let mut rect=d.rcItem;
                 let pad=scale(d.hwndItem,5);rect.left+=pad;rect.right-=pad;
                 if let Some(glyph)=action_icon(id,&caption){
@@ -479,11 +614,14 @@ fn common_proc(_hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->Option<LRESULT>{
                 if (d.itemState.0&ODS_FOCUS.0)!=0{let mut f=d.rcItem;f.left+=3;f.top+=3;f.right-=3;f.bottom-=3;let _=DrawFocusRect(d.hDC,&f);}
             }Some(LRESULT(1))
         }
-        WM_CTLCOLORSTATIC=>{
+        WM_ERASEBKGND=>{
+            let mut rect=RECT::default();unsafe{let _=GetClientRect(_hwnd,&mut rect);FillRect(HDC(w.0 as *mut c_void),&rect,background());}Some(LRESULT(1))
+        }
+        WM_CTLCOLORSTATIC|WM_CTLCOLOREDIT|WM_CTLCOLORLISTBOX|WM_CTLCOLORBTN=>{
             let dc=HDC(w.0 as *mut c_void);
             let id=unsafe{GetDlgCtrlID(HWND(l.0 as *mut c_void))};
             let hwnd=HWND(l.0 as *mut c_void);
-            let (fg,bg)=if (2000..3000).contains(&id)||edit_frame(hwnd).is_some(){(COLOR_NAVY,if unsafe{IsWindowEnabled(hwnd)}.as_bool(){0xffffff}else{0xe7edf5})}else{label_colors(id as u16,&get_text(hwnd))};
+            let (fg,bg)=if (2000..3000).contains(&id)||edit_frame(hwnd).is_some()||matches!(msg,WM_CTLCOLOREDIT|WM_CTLCOLORLISTBOX)||id==335{field_palette(unsafe{IsWindowEnabled(hwnd)}.as_bool())}else{label_colors(id as u16,&get_text(hwnd))};
             unsafe{SetTextColor(dc,color(fg));SetBkColor(dc,color(bg));SetBkMode(dc,OPAQUE);}
             Some(LRESULT(brush(bg).0 as isize))
         }
@@ -551,7 +689,7 @@ impl Modal{
         let mut rect=RECT::default();unsafe{let _=GetWindowRect(owner,&mut rect);}
         let hwnd=unsafe{CreateWindowExW(WS_EX_DLGMODALFRAME|WS_EX_CONTROLPARENT,PCWSTR(c.as_ptr()),PCWSTR(t.as_ptr()),WS_CAPTION|WS_SYSMENU|WS_POPUP|WS_CLIPCHILDREN,
             rect.left+(rect.right-rect.left-w)/2,rect.top+(rect.bottom-rect.top-h)/2,w,h,Some(owner),None,Some(instance()?),None).map_err(failure)?};
-        enable(owner,false);Ok(Self{hwnd,owner,children:vec![]})
+        title_theme(hwnd);enable(owner,false);Ok(Self{hwnd,owner,children:vec![]})
     }
     pub fn place(&mut self,h:HWND,x:i32,y:i32,w:i32,height:i32)->HWND{
         self.children.push(h);set_rect(h,scale(self.hwnd,x),scale(self.hwnd,y),scale(self.hwnd,w),scale(self.hwnd,height));show(h,true);h

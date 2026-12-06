@@ -1,6 +1,6 @@
 //! Native application binding. Even operation only. No recorder, logs or online updater.
 use crate::{native as n,browser::{self,Page},engine::{self,Views,Confirmation,Decision,CorrectionDecision,ReviewMarker},printer,store::{self,WatchItem,BusinessStore},session::{Sessions,Slot,Account},gather::{Gather,Profile},excel,workflow,PRODUCT_NAME,CREDIT};
-use chrono::{Local,NaiveDate,SecondsFormat};
+use chrono::{Local,NaiveDate,SecondsFormat,Timelike};
 use std::{cell::Cell,rc::Rc,collections::HashMap,fs,path::{Path,PathBuf},os::windows::fs::OpenOptionsExt,sync::{Arc,atomic::AtomicBool,mpsc},thread,time::{Instant,Duration}};
 use windows::Win32::{Foundation::{HWND,WPARAM,LPARAM},System::Com::{CoInitializeEx,CoUninitialize,COINIT_APARTMENTTHREADED},UI::{WindowsAndMessaging::*,Input::KeyboardAndMouse::VK_RETURN}};
 use zeroize::Zeroizing;
@@ -14,6 +14,7 @@ const NAV:u16=100;const FOOTER:u16=190;
 const SO:u16=200;const SHOW:u16=201;const READY:u16=202;const STOP:u16=203;const EXPORT_CORRECTION:u16=204;const REVIEW:u16=205;
 const WEB_HIDE:u16=220;const WEB_PRINT:u16=221;const WEB_CORRECTION:u16=222;const WEB_SKU:u16=223;const WEB_DONE:u16=224;const WEB_STOP:u16=225;
 const WEB_PARENTS:[u16;3]=[230,231,232];
+const THEME_AUTO:u16=245;const THEME_LIGHT:u16=246;const THEME_DARK:u16=247;const THEME_LABEL:u16=1048;
 const AUTOSTART:u16=240;const CLEAR_BROWSER:u16=241;const PROFILE_STATE:u16=1046;const WEB_BUSY:u16=1047;
 const HY_USER:u16=270;const HY_PASS:u16=271;const HY_SAVE:u16=272;const HY_CLEAR:u16=273;const HY_LOGIN:u16=274;const HY_LOGOUT:u16=275;
 const CLIENT_USER:u16=280;const CLIENT_PASS:u16=281;const CLIENT_SAVE:u16=282;const CLIENT_CLEAR:u16=283;const ACTIVATE:u16=284;
@@ -37,14 +38,15 @@ struct Widget{h:HWND,page:Option<u16>,pt:i32,bold:bool}
 struct App{
     hwnd:HWND,controls:HashMap<u16,Widget>,page:u16,web_visible:bool,web_page:Page,
     root:PathBuf,views:Option<Views>,ready:Option<u64>,busy:bool,
-    watch:Vec<WatchItem>,startup:Option<mpsc::Receiver<Result<()>>>,redirects:u8,last_redirect:Instant,
+    watch:Vec<WatchItem>,startup:Option<mpsc::Receiver<Result<()>>>,redirects:u8,last_redirect:Instant,printer_stage:u8,printer_started:Option<Instant>,
     smoke:bool,aux_state:Option<Rc<Cell<(u16,bool,Page)>>>
 }
 impl App{
     fn create(root:PathBuf,smoke:bool)->Result<Self>{
-        let hwnd=n::main_window(&format!("{PRODUCT_NAME} | 2.0.7"))?;
-        let mut a=Self{hwnd,controls:HashMap::new(),page:WEB,web_visible:true,web_page:Page::Print,root,views:None,ready:None,busy:false,watch:vec![],startup:None,redirects:0,last_redirect:Instant::now()-Duration::from_secs(5),smoke,aux_state:None};
-        a.compose()?;a.layout();a.refresh_accounts();a.refresh_watch();a.refresh_history();a.controls_state();Ok(a)
+        let hwnd=n::main_window(&format!("{PRODUCT_NAME} | 2.0.8"))?;
+        let mut a=Self{hwnd,controls:HashMap::new(),page:WEB,web_visible:true,web_page:Page::Print,root,views:None,ready:None,busy:false,watch:vec![],startup:None,redirects:0,last_redirect:Instant::now()-Duration::from_secs(5),printer_stage:0,printer_started:None,smoke,aux_state:None};
+        let mode=fs::read_to_string(a.root.join("ui-theme.txt")).ok().and_then(|v|v.trim().parse::<u16>().ok()).filter(|m|(245..=247).contains(m)).unwrap_or(THEME_AUTO);
+        n::set_theme(a.hwnd,mode,Local::now().hour());a.compose()?;a.layout();a.refresh_accounts();a.refresh_watch();a.refresh_history();a.controls_state();Ok(a)
     }
     fn insert(&mut self,id:u16,page:Option<u16>,h:HWND,pt:i32,bold:bool){self.controls.insert(id,Widget{h,page,pt,bold});}
     fn h(&self,id:u16)->HWND{self.controls[&id].h}
@@ -64,6 +66,8 @@ impl App{
         self.l(Some(INFO),INFO_TITLE,"THÔNG TIN VÀ BẢO MẬT PHẦN MỀM",21,true,false)?;
         let h=n::checkbox(self.hwnd,"Tự chạy khi đăng nhập Windows",AUTOSTART)?;self.insert(AUTOSTART,Some(SETTINGS),h,11,true);
         self.b(Some(SETTINGS),CLEAR_BROWSER,"XÓA DỮ LIỆU TRÌNH DUYỆT")?;
+        self.l(Some(SETTINGS),THEME_LABEL,"Giao diện",11,true,false)?;
+        for (id,title) in [(THEME_AUTO,"Tự động · 06–18h"),(THEME_LIGHT,"Luôn sáng"),(THEME_DARK,"Luôn tối")]{self.b(Some(SETTINGS),id,title)?;}
         self.l(Some(SETTINGS),INFO_NOTE,"Xóa dữ liệu trình duyệt sẽ đăng xuất WMS và xóa mật khẩu WebView2 đã lưu. Lịch sử in tem, sửa kiện và tài khoản tập kết độc lập được giữ nguyên.",10,false,false)?;
         for (i,(name,_,_)) in INFO_SECTIONS.iter().enumerate(){self.b(Some(INFO),INFO_FIRST+i as u16,name)?;}
         self.l(Some(INFO),INFO_SECTION,INFO_SECTIONS[0].1,18,true,false)?;
@@ -149,22 +153,24 @@ impl App{
         self.rect(INFO_SECTION,pad,s(178),body,s(43));
         self.rect(INFO_BODY,pad,s(229),body,(bottom-s(229)-gap).max(1));
         self.rect(SETTINGS_TITLE,pad,top,body,s(30));
-        self.rect(ACCOUNTS_TITLE,pad,s(150),body,s(32));
+        self.rect(THEME_LABEL,pad,s(146),s(100),s(36));
+        let theme_w=s(180);for (i,id) in [THEME_AUTO,THEME_LIGHT,THEME_DARK].iter().enumerate(){self.rect(*id,pad+s(108)+i as i32*(theme_w+gap),s(146),theme_w,s(36));}
+        self.rect(ACCOUNTS_TITLE,pad,s(202),body,s(32));
         for (right,title,user_l,user,pass_l,pass,note,state,extra) in [
             (false,HY_TITLE,HY_USER_L,HY_USER,HY_PASS_L,HY_PASS,HY_NOTE,HY_STATE,HY_SESSION),
             (true,CLIENT_TITLE,CLIENT_USER_L,CLIENT_USER,CLIENT_PASS_L,CLIENT_PASS,CLIENT_NOTE,CLIENT_STATE,CLIENT_ACTIVATION)]{
             let x=pad+if right{body/2+gap}else{0};let col=body/2-gap;
             let lw=s(148);let fw=(col-lw-gap).max(1);
-            self.rect(title,x,s(188),col,s(32));
-            self.rect(user_l,x,s(230),lw,s(36));self.rect(user,x+lw+gap,s(230),fw,s(36));
-            self.rect(pass_l,x,s(274),lw,s(36));self.rect(pass,x+lw+gap,s(274),fw,s(36));
-            self.rect(note,x,s(386),col,s(29));self.rect(extra,x,s(318),col,s(30));
+            self.rect(title,x,s(240),col,s(32));
+            self.rect(user_l,x,s(282),lw,s(36));self.rect(user,x+lw+gap,s(282),fw,s(36));
+            self.rect(pass_l,x,s(326),lw,s(36));self.rect(pass,x+lw+gap,s(326),fw,s(36));
+            self.rect(note,x,s(438),col,s(29));self.rect(extra,x,s(370),col,s(30));
             let buttons=if right{[CLIENT_SAVE,CLIENT_CLEAR]}else{[HY_SAVE,HY_CLEAR]};let ww=(col-gap)/2;
-            self.rect(buttons[0],x,s(356),ww,s(36));self.rect(buttons[1],x+ww+gap,s(356),ww,s(36));
-            if right{self.rect(ACTIVATE,x,s(400),col,s(36));}else{self.rect(HY_LOGIN,x,s(400),ww,s(36));self.rect(HY_LOGOUT,x+ww+gap,s(400),ww,s(36));}
-            self.rect(state,x,s(440),col,s(28));
+            self.rect(buttons[0],x,s(408),ww,s(36));self.rect(buttons[1],x+ww+gap,s(408),ww,s(36));
+            if right{self.rect(ACTIVATE,x,s(452),col,s(36));}else{self.rect(HY_LOGIN,x,s(452),ww,s(36));self.rect(HY_LOGOUT,x+ww+gap,s(452),ww,s(36));}
+            self.rect(state,x,s(492),col,s(28));
         }
-        self.rect(PROFILE_STATE,pad,s(470),body,s(26));
+        self.rect(PROFILE_STATE,pad,s(522),body,s(26));
         self.rect(SKU_TITLE,pad,top,body-s(370),s(52));
         let sw=s(118);
         for (i,id) in [SKU_ADD,SKU_EDIT,SKU_DELETE].iter().enumerate(){self.rect(*id,w-pad-3*sw-2*gap+i as i32*(sw+gap),s(73),sw,s(43));}
@@ -204,7 +210,7 @@ impl App{
         self.busy=on;n::busy(on,c);
         if on{
             let state=Rc::new(Cell::new((self.page,self.web_visible,self.web_page)));self.aux_state=Some(state.clone());
-            let mut aux=Self{hwnd:self.hwnd,controls:self.controls.clone(),page:self.page,web_visible:self.web_visible,web_page:self.web_page,root:self.root.clone(),views:None,ready:None,busy:true,watch:self.watch.clone(),startup:None,redirects:0,last_redirect:Instant::now(),smoke:self.smoke,aux_state:None};
+            let mut aux=Self{hwnd:self.hwnd,controls:self.controls.clone(),page:self.page,web_visible:self.web_visible,web_page:self.web_page,root:self.root.clone(),views:None,ready:None,busy:true,watch:self.watch.clone(),startup:None,redirects:0,last_redirect:Instant::now(),printer_stage:0,printer_started:None,smoke:self.smoke,aux_state:None};
             n::auxiliary(Some(Box::new(move|id|{
                 let result=aux.aux_command(id);
                 state.set((aux.page,aux.web_visible,aux.web_page));
@@ -249,8 +255,8 @@ impl App{
         let parents=WEB_PARENTS.map(|id|self.h(id));
         let result=Views::new(&self.root,parents);
         self.set_busy(false,None);
-        self.views=Some(result?);self.ready=None;
-        self.reveal()?;self.sync_print_controls();self.status("Đăng nhập WMS, kiểm tra máy in rồi bấm SUPRA SẴN SÀNG.");
+        self.views=Some(result?);self.ready=None;self.printer_stage=0;self.printer_started=None;
+        self.reveal()?;self.sync_print_controls();self.status("Đăng nhập WMS · Tự mở bảng chọn máy in, sau đó xác nhận SUPRA SẴN SÀNG.");
         unsafe{SetTimer(Some(self.hwnd),1,1100,None);}
         Ok(())
     }
@@ -277,6 +283,9 @@ impl App{
     }
     fn tick(&mut self,id:usize){
         self.check_startup();
+        if id==4&&!self.busy&&n::theme_mode()==THEME_AUTO{
+            let hour=Local::now().hour();if n::dark()!=(hour<6||hour>=18){n::set_theme(self.hwnd,THEME_AUTO,hour);}
+        }
         if id==2{unsafe{let _=KillTimer(Some(self.hwnd),2);}if !self.busy&&self.page!=WEB{if let Some(v)=&self.views{v.sleep_all();}}}
         if id==1&&!self.busy&&self.ready.is_none(){
             if let Some(v)=self.views.as_mut(){
@@ -285,7 +294,14 @@ impl App{
                         if source.starts_with("https://wms-supra.winmart.vn/sft3/app/")&&!source.to_ascii_lowercase().contains("/login"){
                             let authenticated=p.eval("document.querySelectorAll('mat-toolbar#app-header app-header > button.mat-menu-trigger.m-r-5').length===1").ok()==Some(serde_json::Value::Bool(true));
                             if authenticated{
-                                if source.trim_end_matches('/')==browser::LIST{unsafe{let _=KillTimer(Some(self.hwnd),1);}}
+                                if source.trim_end_matches('/')==browser::LIST{
+                                    let started=self.printer_started.get_or_insert_with(Instant::now);
+                                    match printer::open_setup_step(p,&mut self.printer_stage){
+                                        Ok(true)=>{unsafe{let _=KillTimer(Some(self.hwnd),1);}self.status("Chọn máy in trên WMS, sau đó xác nhận SUPRA SẴN SÀNG.");}
+                                        Ok(false) if started.elapsed()<Duration::from_secs(30)=>{},
+                                        _=>{unsafe{let _=KillTimer(Some(self.hwnd),1);}n::warn(self.hwnd,"Thiết lập máy in","Không tự mở được bảng chọn máy in. Vui lòng mở Thiết lập máy in trực tiếp trên WMS.");}
+                                    }
+                                }
                                 else if self.redirects<3&&self.last_redirect.elapsed()>Duration::from_secs(3){let _=p.navigate(browser::LIST);self.redirects+=1;self.last_redirect=Instant::now();}
                             }
                         }
@@ -299,14 +315,14 @@ impl App{
         if let Some(g)=self.ready{
             if self.views.as_ref().is_none_or(|v|v.failed()||v.generation()!=g){
                 self.ready=None;self.status("Phiên WMS đã thay đổi. Đăng nhập và xác nhận SUPRA SẴN SÀNG.");let _=self.reveal();
-                self.redirects=0;unsafe{SetTimer(Some(self.hwnd),1,1100,None);}self.controls_state();
+                self.redirects=0;self.printer_stage=0;self.printer_started=None;unsafe{SetTimer(Some(self.hwnd),1,1100,None);}self.controls_state();
             }
         }
     }
     fn manual_ready(&mut self)->Result<()>{
         let v=self.views.as_ref().ok_or_else(||"Trình duyệt WMS chưa khởi tạo. Hãy mở WMS trước.".to_string())?;
         if !v.authenticated()||v.failed(){return Err("Chưa đăng nhập WMS. Hãy kiểm tra trình duyệt trước.".into());}
-        if !n::ask(self.hwnd,"SUPRA SẴN SÀNG · Xác nhận thủ công","Xác nhận anh đã đăng nhập WMS và tự kiểm tra/thiết lập máy in phù hợp.\n\nBỏ qua bước phần mềm tự chọn máy in để mở ô nhập SO. Lệnh in sẽ chỉ được gửi sau khi WMS vượt qua kiểm tra trạng thái đơn, phạm vi kiện và nút in.\n\nPhần mềm không xác nhận máy in vật lý đã hoạt động. Tiếp tục?"){return Ok(());}
+        if !n::ask(self.hwnd,"SUPRA SẴN SÀNG · Xác nhận thủ công","Xác nhận anh đã đăng nhập WMS và tự kiểm tra/thiết lập máy in phù hợp.\n\nPhần mềm chỉ tự mở bảng chọn máy in; người dùng tự chọn và xác nhận. Lệnh in sẽ chỉ được gửi sau khi WMS vượt qua kiểm tra trạng thái đơn, phạm vi kiện và nút in.\n\nPhần mềm không xác nhận máy in vật lý đã hoạt động. Tiếp tục?"){return Ok(());}
         self.ready=Some(v.generation());unsafe{let _=KillTimer(Some(self.hwnd),1);}
         self.sync_print_controls();
         self.status(if self.startup.is_some(){"SUPRA ĐÃ XÁC NHẬN · Đang kiểm tra phiên HY1; ô SO sẽ tự mở khi hoàn tất."}else{"SUPRA SẴN SÀNG · Đã xác nhận thủ công · Nhập SO và Enter"});
@@ -341,7 +357,7 @@ impl App{
         if !n::ask(self.hwnd,"XÁC NHẬN XÓA DỮ LIỆU TRÌNH DUYỆT","Xóa toàn bộ dữ liệu duyệt web, mật khẩu đã lưu, cookie, phiên đăng nhập và dữ liệu tạm trong hồ sơ WebView2 riêng của ứng dụng?\n\nLịch sử in tem, sửa kiện, danh sách SKU và phiên tập kết HY1 độc lập không bị xóa."){return Ok(());}
         let c=Arc::new(AtomicBool::new(false));self.set_busy(true,Some(c));self.ready=None;
         let result=self.views.as_mut().ok_or_else(||"Trình duyệt chưa sẵn sàng.".to_string()).and_then(|v|v.reset_profile());
-        self.set_busy(false,None);result?;self.reveal()?;self.redirects=0;unsafe{SetTimer(Some(self.hwnd),1,1100,None);}
+        self.set_busy(false,None);result?;self.reveal()?;self.redirects=0;self.printer_stage=0;self.printer_started=None;unsafe{SetTimer(Some(self.hwnd),1,1100,None);}
         n::info(self.hwnd,"Đã xóa dữ liệu trình duyệt","Đã xóa dữ liệu duyệt web của ứng dụng. Hãy đăng nhập WMS để thiết lập lại.");Ok(())
     }
     fn account_inputs_state(&self){
@@ -467,6 +483,7 @@ impl App{
                 self.activate_tab(WEB)
             }
             WEB_DONE=>{self.hide_browser()?;self.status("Đã sửa xong trên WMS. Quét lại SO để kiểm tra số kiện và SKU.");Ok(())}
+            THEME_AUTO|THEME_LIGHT|THEME_DARK=>{fs::write(self.root.join("ui-theme.txt"),id.to_string()).map_err(safe)?;n::set_theme(self.hwnd,id,Local::now().hour());Ok(())}
             AUTOSTART=>{let enabled=n::checked(self.h(AUTOSTART));if let Err(e)=set_auto(enabled){n::set_checked(self.h(AUTOSTART),auto_enabled());return Err(e);}Ok(())}
             CLEAR_BROWSER=>self.reset_browser(),HY_SAVE=>self.save_account(Slot::Hy1),HY_CLEAR=>self.clear_account(Slot::Hy1),CLIENT_SAVE=>self.save_account(Slot::Client),CLIENT_CLEAR=>self.clear_account(Slot::Client),
             HY_LOGIN=>self.session_action(true),HY_LOGOUT=>self.session_action(false),ACTIVATE=>self.activation(),
@@ -604,7 +621,8 @@ fn set_auto(on:bool)->Result<()>{
 pub fn run()->Result<()>{
     if std::env::args().any(|a|a=="--profile-smoke"){return Profile::embedded().map(|_|()).map_err(|e|e.to_string());}
     let web_smoke=std::env::args().any(|a|a=="--webview-smoke");
-    let smoke=web_smoke||std::env::args().any(|a|a=="--ui-smoke");
+    let preview=std::env::args().find_map(|a|a.strip_prefix("--ui-preview=").map(str::to_owned));
+    let smoke=preview.is_some()||web_smoke||std::env::args().any(|a|a=="--ui-smoke");
     unsafe{CoInitializeEx(None,COINIT_APARTMENTTHREADED).ok().map_err(|_|"Không khởi tạo được COM của Windows.".to_string())?;}
     let result=(||{
         n::initialize()?;
@@ -621,6 +639,22 @@ pub fn run()->Result<()>{
         };
         let mut app=App::create(root,smoke)?;
         n::show(app.hwnd,true);
+        if let Some(spec)=preview.as_deref(){
+            let (mode,page)=spec.split_once('-').ok_or("UI_PREVIEW_ARGUMENT")?;
+            n::set_theme(app.hwnd,if mode=="dark"{THEME_DARK}else{THEME_LIGHT},12);
+            app.page=match page{"even"=>EVEN,"settings"=>SETTINGS,"sku"=>SKU,"info"=>INFO,"web"=>WEB,_=>return Err("UI_PREVIEW_PAGE".into())};
+            let rows=vec![vec!["1".into(),"07/12/2026".into(),"14:26:31".into(),"SO-DEMO-003".into(),"4".into()],vec!["2".into(),"07/12/2026".into(),"14:24:09".into(),"SO-DEMO-002".into(),"1".into()],vec!["3".into(),"07/12/2026".into(),"14:20:18".into(),"SO-DEMO-001".into(),"8".into()]];
+            n::grid_rows(app.h(HISTORY_GRID),&rows);
+            n::grid_rows(app.h(SKU_GRID),&[vec!["1".into(),"10000001".into(),"Sản phẩm minh họa A".into(),"07/12/2026 09:15:00".into(),"07/12/2026 09:15:00".into()],vec!["2".into(),"10000002".into(),"Sản phẩm minh họa B".into(),"07/12/2026 09:20:00".into(),"07/12/2026 09:20:00".into()]]);
+            n::set_text(app.h(SKU_STATE),"2 SKU");
+            app.apply_print_controls(true,false);app.status("SUPRA SẴN SÀNG · Đã xác nhận thủ công · Nhập SO và Enter");
+            n::set_text(app.h(PROFILE_STATE),"Dữ liệu kiểm thử giao diện · Không kết nối WMS");
+            app.layout();
+            // Run real native UI for screenshot capture without accessing production.
+            let until=Instant::now()+Duration::from_secs(35);
+            while Instant::now()<until{browser::pump()?;thread::sleep(Duration::from_millis(20));}
+            unsafe{let _=DestroyWindow(app.hwnd);}return Ok(());
+        }
         if smoke{
             // Synthetic UI smoke: no WMS, no account, no production data.
             app.page=INFO;app.layout();if !app.select_info(INFO_FIRST+4)||!n::get_text(app.h(INFO_BODY)).contains("SHA256"){return Err("UI_SMOKE_INFO".into());}
@@ -652,6 +686,14 @@ pub fn run()->Result<()>{
             app.startup=None;app.apply_print_controls(true,false);
             if !enabled(app.h(SO)){return Err("UI_SMOKE_SO_STARTUP_UNLOCK".into());}
             app.apply_print_controls(false,false);
+            for (hour,expected) in [(5,true),(6,false),(17,false),(18,true),(23,true)]{
+                n::set_theme(app.hwnd,THEME_AUTO,hour);
+                if n::dark()!=expected{return Err("UI_SMOKE_THEME_SCHEDULE".into());}
+            }
+            n::set_theme(app.hwnd,THEME_DARK,12);
+            if !n::dark(){return Err("UI_SMOKE_THEME_DARK".into());}
+            n::set_theme(app.hwnd,THEME_LIGHT,0);
+            if n::dark(){return Err("UI_SMOKE_THEME_LIGHT".into());}
             let mut d=n::Modal::new(app.hwnd,"Kiểm tra giao diện",480,220)?;
             d.label("CẢNH BÁO SKU",912,14,true,true,12,12,440,38)?;
             let edit=n::edit(d.hwnd,"TEST",933,13,ES_PASSWORD as u32,50)?;d.place(edit,12,56,440,48);
@@ -676,7 +718,7 @@ pub fn run()->Result<()>{
         if !n::tray_install(app.hwnd){n::warn(app.hwnd,"Khay hệ thống","Chưa đăng ký được biểu tượng khay. Nút X sẽ thu nhỏ xuống thanh tác vụ thay vì đóng ứng dụng.");}
         if auto_enabled(){if set_auto(true).is_err(){n::warn(app.hwnd,"Tự khởi động","Không cập nhật được đường dẫn tự khởi động sang phiên bản mới.");}}
         if let Err(e)=app.start_browser(){app.status("Không khởi động được WMS. Cần WebView2 Runtime.");n::warn(app.hwnd,"Lỗi trình duyệt",&e);}
-        app.startup_session();
+        app.startup_session();unsafe{SetTimer(Some(app.hwnd),4,30_000,None);}
         let mut msg=MSG::default();
         'main:loop{
             while let Some(event)=n::event(){

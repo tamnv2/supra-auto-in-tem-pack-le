@@ -1,0 +1,67 @@
+name: Native v2.0.8 UI review
+on:
+  push:
+    branches: ['preview/v2.0.8-ui']
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: rust-agent
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable generate-lockfile
+      - run: cargo +stable test --locked --all-targets
+      - run: cargo +stable build --locked --release
+      - name: Native screenshots with synthetic data
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class Capture {
+            [StructLayout(LayoutKind.Sequential)]
+            public struct RECT { public int Left, Top, Right, Bottom; }
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
+            [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
+          }
+          '@
+          $app = Resolve-Path 'target/release/ho-tro-nghiep-vu-hang-chan.exe'
+          $output = New-Item -ItemType Directory -Force '../ui-review'
+          foreach ($mode in @('light','dark')) {
+            foreach ($page in @('even','settings','sku','info')) {
+              $p = Start-Process -FilePath $app -ArgumentList "--ui-preview=$mode-$page" -PassThru
+              try {
+                $hwnd = [IntPtr]::Zero
+                for ($i=0; $i -lt 50; $i++) {
+                  Start-Sleep -Milliseconds 150
+                  $p.Refresh()
+                  if ($p.HasExited) { throw "Preview exited: $($p.ExitCode)" }
+                  $hwnd = $p.MainWindowHandle
+                  if ($hwnd -ne [IntPtr]::Zero) { break }
+                }
+                if ($hwnd -eq [IntPtr]::Zero) { throw "No preview HWND" }
+                Start-Sleep -Milliseconds 600
+                $rect = New-Object Capture+RECT
+                if (![Capture]::GetWindowRect($hwnd,[ref]$rect)) { throw "GetWindowRect failed" }
+                $bmp = New-Object System.Drawing.Bitmap(($rect.Right-$rect.Left),($rect.Bottom-$rect.Top))
+                $g = [System.Drawing.Graphics]::FromImage($bmp)
+                $dc = $g.GetHdc()
+                try { if (![Capture]::PrintWindow($hwnd,$dc,2)) { throw "PrintWindow failed" } }
+                finally { $g.ReleaseHdc($dc); $g.Dispose() }
+                $bmp.Save((Join-Path $output.FullName "$mode-$page.png"),[System.Drawing.Imaging.ImageFormat]::Png)
+                $bmp.Dispose()
+              } finally { if (!$p.HasExited) { $p.Kill(); $p.WaitForExit() } }
+            }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Native-UI-review-v2.0.8
+          path: ui-review/*.png
+          if-no-files-found: error
+          retention-days: 14

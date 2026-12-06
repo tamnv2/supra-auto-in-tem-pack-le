@@ -8,6 +8,7 @@ use reqwest::Url;
 use serde_json::Value;
 type Result<T>=std::result::Result<T,String>;
 fn err(_:impl std::fmt::Display)->String{"Không hoàn tất thao tác WebView2. Kiểm tra WMS và WebView2 Runtime.".into()}
+pub const LOGIN:&str="https://auth-supra.winmart.vn/login";
 pub const LIST:&str="https://wms-supra.winmart.vn/sft3/app/saleorder/list";
 pub const CORRECTION:&str="https://wms-supra.winmart.vn/sft3/app/manager/sohandover";
 pub fn detail(so:&str)->Result<String>{if !crate::workflow::valid_so(so){return Err("Mã SO không hợp lệ.".into());}Ok(format!("https://wms-supra.winmart.vn/sft3/app/saleorder/details/{so}?PickType=PickOrder"))}

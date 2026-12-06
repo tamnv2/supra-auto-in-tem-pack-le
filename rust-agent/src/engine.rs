@@ -54,8 +54,8 @@ impl Views{
         let env=Environment::create(&root.join("webview2-profile"))?;
         let mut s=Self{env,parents,items:[None,None,None],shown:None,root:root.into()};
         let print=s.ensure(Page::Print)?;
-        print.clear_profile(false)?;
-        print.navigate(browser::LIST)?;
+        // Preserve WebView2 site cookies and SSO between normal starts.
+        print.navigate(browser::LOGIN)?;
         Ok(s)
     }
     pub fn generation(&self)->u64{self.env.signals().generation()}
@@ -84,7 +84,7 @@ impl Views{
     }
     pub fn reset_profile(&mut self)->Result<()>{
         self.items[1]=None;self.items[2]=None;
-        let v=self.ensure(Page::Print)?;v.clear_profile(true)?;v.navigate(browser::LIST)
+        let v=self.ensure(Page::Print)?;v.clear_profile(true)?;v.navigate(browser::LOGIN)
     }
     pub fn return_list(&mut self)->Result<()>{self.ensure(Page::Print)?.navigate(browser::LIST)}
     pub fn printer_view(&mut self)->Result<&View>{self.ensure(Page::Print)}
