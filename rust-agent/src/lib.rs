@@ -1,4 +1,4 @@
-//! Migration foundation. Not a production WMS client.
+//! Rust native even-only desktop agent.
 pub mod workflow;
 pub mod store;
 pub const PRODUCT_NAME: &str = "Hỗ trợ nghiệp vụ hàng chẵn";

@@ -137,11 +137,24 @@ impl View{
     pub fn eval(&self,script:&str)->Result<Value>{
         if self.signals.failed(){return Err("WebView2 bị lỗi. Kiểm tra WMS trước khi tiếp tục.".into());}
         if !app_url(&self.source()?){return Err("Chưa đăng nhập WMS hoặc sai trang nghiệp vụ.".into());}
+        self.eval_inner(script)
+    }
+    /// Fixed synthetic smoke only: no user code, no business URL, no network.
+    pub(crate) fn smoke_eval(&self)->Result<()>{
+        if !std::env::args().any(|a|a=="--webview-smoke"){return Err("SMOKE_ONLY".into());}
+        self.active.set(true);
+        let result=self.eval_inner("({value: 2+3, observer: typeof window.__supraWakeV2 === 'function'})");
+        self.active.set(false);
+        let _=self.eval_inner("window.__supraWakeV2?.(); true");
+        if result?!=serde_json::json!({"value":5,"observer":true}){return Err("WEBVIEW_SCRIPT_EXECUTION_FAILED".into());}Ok(())
+    }
+    fn eval_inner(&self,script:&str)->Result<Value>{
         let(tx,rx)=mpsc::channel();let handler=ExecuteScriptCompletedHandler::create(Box::new(move|hr,s|{let _=tx.send(hr.map_err(err).map(|_|s));Ok(())}));
         let wrapped;
         let script=if self.active.get(){
             // Reinstall on the first evaluation of each newly navigated document.
-            wrapped=format!(r#"(function(){{if(!window.__supraWakeV2){{let timer=0;let o=new MutationObserver(()=>{{if(timer)return;timer=setTimeout(()=>{{timer=0;chrome.webview.postMessage('supra_dom_ready_v2')}},90)}});o.observe(document.documentElement,{{subtree:true,childList:true,characterData:true,attributes:true}});window.__supraWakeV2=()=>{{o.disconnect();clearTimeout(timer);delete window.__supraWakeV2}};}}}})();\n{script}"#);
+            wrapped=format!(r#"(function(){{if(!window.__supraWakeV2){{let timer=0;let o=new MutationObserver(()=>{{if(timer)return;timer=setTimeout(()=>{{timer=0;chrome.webview.postMessage('supra_dom_ready_v2')}},90)}});o.observe(document.documentElement||document,{{subtree:true,childList:true,characterData:true,attributes:true}});window.__supraWakeV2=()=>{{o.disconnect();clearTimeout(timer);delete window.__supraWakeV2}};}}}})();
+{script}"#);
             wrapped.as_str()
         }else{script};
         let s=CoTaskMemPWSTR::from(script);unsafe{self.core.ExecuteScript(*s.as_ref().as_pcwstr(),&handler).map_err(err)?;}

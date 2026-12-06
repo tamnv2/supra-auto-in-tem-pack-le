@@ -526,7 +526,7 @@ pub fn run()->Result<()>{
                 let mut views=Vec::new();
                 for (i,page) in [Page::Print,Page::Correction,Page::Sku].into_iter().enumerate(){
                     let view=env.open(app.h(WEB_PARENTS[i]),page)?;
-                    view.bounds(640,480)?;view.visible(false)?;view.resume()?;
+                    view.bounds(640,480)?;view.visible(false)?;view.resume()?;view.smoke_eval()?;
                     let _=view.suspend_idle()?;view.resume()?;views.push(view);
                 }
                 views[0].clear_profile(false)?;views[0].clear_profile(true)?;drop(views);drop(env);
