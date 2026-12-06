@@ -206,13 +206,23 @@ fn edit_line_height(hwnd:HWND)->i32{
         if !old.0.is_null(){let _=SelectObject(dc,old);}let _=ReleaseDC(Some(hwnd),dc);height
     }
 }
+// Avoid moving unchanged controls: MoveWindow(TRUE) invalidates the parent
+// and can cause a flash even when only the selected tab has changed.
+fn at_rect(hwnd:HWND,x:i32,y:i32,w:i32,h:i32)->bool{
+    unsafe{
+        let Ok(parent)=GetParent(hwnd)else{return false;};
+        let mut origin=POINT{x,y};let mut rect=RECT::default();
+        if !ClientToScreen(parent,&mut origin).as_bool()||GetWindowRect(hwnd,&mut rect).is_err(){return false;}
+        rect.left==origin.x&&rect.top==origin.y&&rect.right-rect.left==w.max(1)&&rect.bottom-rect.top==h.max(1)
+    }
+}
 pub fn set_rect(hwnd:HWND,x:i32,y:i32,w:i32,h:i32){
     unsafe{
         if let Some(frame)=edit_frame(hwnd){
-            let _=MoveWindow(frame,x,y,w.max(1),h.max(1),true);
+            if !at_rect(frame,x,y,w,h){let _=MoveWindow(frame,x,y,w.max(1),h.max(1),true);}
             let side=scale(hwnd,8);let line=edit_line_height(hwnd).min(h.max(1));
-            let _=SetWindowPos(hwnd,Some(HWND_TOP),x+side,y+(h-line)/2,(w-2*side).max(1),line,SWP_NOACTIVATE);
-        }else{let _=MoveWindow(hwnd,x,y,w.max(1),h.max(1),true);}
+            if !at_rect(hwnd,x+side,y+(h-line)/2,w-2*side,line){let _=SetWindowPos(hwnd,Some(HWND_TOP),x+side,y+(h-line)/2,(w-2*side).max(1),line,SWP_NOACTIVATE);}
+        }else if !at_rect(hwnd,x,y,w,h){let _=MoveWindow(hwnd,x,y,w.max(1),h.max(1),true);}
     }
 }
 pub fn edit_is_centered(hwnd:HWND)->bool{
