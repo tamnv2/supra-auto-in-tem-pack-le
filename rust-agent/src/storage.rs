@@ -96,7 +96,9 @@ fn copy_verified(from:&Path,to:&Path,e:&Entry)->io::Result<()>{
 }
 fn safe_existing_path(p:&Path)->io::Result<PathBuf>{
     for a in p.ancestors(){if a.as_os_str().is_empty(){continue;}metadata(a)?;}
-    fs::canonicalize(p)
+    let resolved=fs::canonicalize(p)?;
+    #[cfg(windows)]{let text=resolved.to_string_lossy();if let Some(normal)=text.strip_prefix(r"\\?\"){if !normal.starts_with("UNC\\"){return Ok(PathBuf::from(normal));}}}
+    Ok(resolved)
 }
 fn normalized(p:&Path)->String{
     let s=p.to_string_lossy().replace('\\',"/");
