@@ -129,7 +129,8 @@ fn paint_grid_header(hwnd:HWND,dc:HDC){
         let sep=RECT{left:rect.right-1,top:rect.top,right:rect.right,bottom:rect.bottom};
         unsafe{FillRect(dc,&sep,brush(GRID_LINE));}
         rect.left+=scale(hwnd,7);rect.right-=scale(hwnd,5);
-        unsafe{DrawTextW(dc,&mut buf,&mut rect,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);}
+        let len=buf.iter().position(|&c|c==0).unwrap_or(buf.len());
+        unsafe{DrawTextW(dc,&mut buf[..len],&mut rect,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);}
     }
     let bottom=RECT{left:area.left,top:area.bottom-1,right:area.right,bottom:area.bottom};
     unsafe{FillRect(dc,&bottom,brush(GRID_LINE));if !prev.0.is_null(){let _=SelectObject(dc,prev);}}
