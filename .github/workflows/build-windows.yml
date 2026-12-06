@@ -1,160 +1,73 @@
-name: Build WMS Packing Assistant
-
+name: Build Hỗ trợ nghiệp vụ hàng chẵn
 on:
   push:
-    branches: [main]
+    branches: [main, 'rust/v2.0.0-even-only']
     tags: ['v*']
   pull_request:
     branches: [main]
   workflow_dispatch:
-
 permissions:
   contents: read
-
 jobs:
   build-windows:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: rust-agent
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Setup .NET 8
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '8.0.x'
-      - name: Validate embedded WMS JavaScript syntax
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - name: Resolve dependency lock
+        run: cargo +stable generate-lockfile
+      - name: Rust unit and integration tests
+        run: cargo +stable test --locked --all-targets
+      - name: Even DOM regressions
         shell: pwsh
         run: |
-          $raw = Get-Content 'WmsWorkflowJs.cs' -Raw
-          $begin = $raw.IndexOf('"""')
-          $end = $raw.LastIndexOf('"""')
-          if ($begin -lt 0 -or $end -le $begin) { throw 'EMBEDDED_JS_NOT_FOUND' }
-          $script = $raw.Substring($begin + 3, $end - $begin - 3)
-          $script | Set-Content -Path "$env:RUNNER_TEMP/wms-workflow-check.js" -Encoding utf8
-          node --check "$env:RUNNER_TEMP/wms-workflow-check.js"
-          if ($LASTEXITCODE -ne 0) { throw 'JS_SYNTAX_ERROR' }
-      - name: Validate opt-in WMS recorder JavaScript syntax
-        shell: pwsh
-        run: |
-          $raw = Get-Content 'WmsRecorderJs.cs' -Raw
-          $start = $raw.IndexOf('"""')
-          $end = $raw.LastIndexOf('"""')
-          if ($start -lt 0 -or $end -le $start) { throw 'RECORDER_JS_MISSING' }
-          $code = $raw.Substring($start + 3, $end - $start - 3)
-          $code | Set-Content "$env:RUNNER_TEMP/wms-recorder-check.js" -Encoding utf8
-          node --check "$env:RUNNER_TEMP/wms-recorder-check.js"
-          if ($LASTEXITCODE -ne 0) { throw 'RECORDER_JS_SYNTAX_ERROR' }
-      - name: Validate shared printer DOM JavaScript syntax
-        shell: pwsh
-        run: |
-          $raw = Get-Content 'WmsPrinterSetupJs.cs' -Raw
-          $start = $raw.IndexOf('"""')
-          $end = $raw.LastIndexOf('"""')
-          if ($start -lt 0 -or $end -le $start) { throw 'PRINTER_JS_MISSING' }
-          $code = $raw.Substring($start + 3, $end - $start - 3)
-          $code | Set-Content "$env:RUNNER_TEMP/wms-printer-check.js" -Encoding utf8
-          node --check "$env:RUNNER_TEMP/wms-printer-check.js"
-          if ($LASTEXITCODE -ne 0) { throw 'PRINTER_JS_SYNTAX_ERROR' }
-      - name: Validate in tem chan workflow semantics and syntax
-        shell: pwsh
-        run: |
-          $raw = Get-Content 'WmsTemChanJs.cs' -Raw
-          $start = $raw.IndexOf('"""')
-          $end = $raw.LastIndexOf('"""')
-          if ($start -lt 0 -or $end -le $start) { throw 'TEM_CHAN_JS_MISSING' }
-          $code = $raw.Substring($start + 3, $end - $start - 3)
-          $code | Set-Content "$env:RUNNER_TEMP/wms-tem-chan-check.js" -Encoding utf8
-          node --check "$env:RUNNER_TEMP/wms-tem-chan-check.js"
-          if ($LASTEXITCODE -ne 0) { throw 'TEM_CHAN_JS_SYNTAX_ERROR' }
-          node tests/v1.8-dual-operation.cjs
-          if ($LASTEXITCODE -ne 0) { throw 'TEM_CHAN_REGRESSION_FAILED' }
-          node tests/v1.8.4-printer-selection.cjs
-          if ($LASTEXITCODE -ne 0) { throw 'DYNAMIC_PRINTER_REGRESSION_FAILED' }
-      - name: Validate SKU parser and pagination regressions
-        shell: pwsh
-        run: |
-          $raw = Get-Content 'WmsSkuJs.cs' -Raw
-          $start = $raw.IndexOf('"""')
-          $end = $raw.LastIndexOf('"""')
-          if ($start -lt 0 -or $end -le $start) { throw 'SKU_JS_MISSING' }
-          $code = $raw.Substring($start + 3, $end - $start - 3)
-          $code | Set-Content "$env:RUNNER_TEMP/wms-sku-check.js" -Encoding utf8
-          node --check "$env:RUNNER_TEMP/wms-sku-check.js"
-          if ($LASTEXITCODE -ne 0) { throw 'SKU_JS_SYNTAX_ERROR' }
-          node tests/v1.8.15-sku-watch.cjs
-          if ($LASTEXITCODE -ne 0) { throw 'SKU_REGRESSION_FAILED' }
-          node tests/v1.8.16-print-history.cjs
-          if ($LASTEXITCODE -ne 0) { throw 'PRINT_HISTORY_REGRESSION_FAILED' }
-      - name: Session clearing and safe recorder regressions
-        shell: pwsh
-        run: |
-          node tests/v1.7-session-recorder.cjs
-          if ($LASTEXITCODE -ne 0) { throw 'RECORDER_REGRESSION_FAILED' }
-      - name: Regression test for reused WMS confirmation dialog
-        shell: pwsh
-        run: |
-          node tests/wms-dialog-regression.cjs
-          if ($LASTEXITCODE -ne 0) { throw 'WMS_DIALOG_REGRESSION_FAILED' }
-      - name: Booth and printer setup regression
-        shell: pwsh
-        run: |
-          node tests/v1.5-setup-regression.cjs
-          if ($LASTEXITCODE -ne 0) { throw 'WMS_SETUP_REGRESSION_FAILED' }
-      - name: V1.4 architecture regression
-        shell: pwsh
-        run: |
-          node tests/v1.4-architecture.cjs
-          if ($LASTEXITCODE -ne 0) { throw 'ARCHITECTURE_GUARD_FAILED' }
-      - name: Layout and browser reset regression
-        shell: pwsh
-        run: |
-          node tests/v1.5.1-layout-reset.cjs
-          if ($LASTEXITCODE -ne 0) { throw 'LAYOUT_RESET_REGRESSION_FAILED' }
-      - name: Build Windows x64 portable
-        shell: pwsh
-        run: |
-          $version = ([xml](Get-Content './SupraAutoPackLe.csproj' -Raw)).Project.PropertyGroup.Version
-          if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw 'INVALID_PROJECT_VERSION' }
-          if ($env:GITHUB_REF -like 'refs/tags/v*' -and $env:GITHUB_REF_NAME.Substring(1) -ne $version) { throw 'TAG_VERSION_MISMATCH' }
-          dotnet restore ./SupraAutoPackLe.csproj
-          if ($LASTEXITCODE -ne 0) { throw 'RESTORE_FAILED' }
-          dotnet publish ./SupraAutoPackLe.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:PublishTrimmed=false -p:Version=$version -o publish
-          if ($LASTEXITCODE -ne 0) { throw 'PUBLISH_FAILED' }
-          if (!(Test-Path publish/WmsPackingAssistant.exe)) { throw 'EXE_MISSING' }
-      - name: Verify EXE start and XLSX/local-log smoke
-        shell: pwsh
-        run: |
-          $p = Start-Process -FilePath (Resolve-Path 'publish/WmsPackingAssistant.exe').Path -ArgumentList '--startup-smoke' -PassThru -Wait -NoNewWindow
-          if ($p.ExitCode -ne 0) { throw "SMOKE_FAILED_CODE_$($p.ExitCode)" }
-      - name: Windows GUI mode transitions smoke
-        shell: pwsh
-        run: |
-          $app = (Resolve-Path 'publish/WmsPackingAssistant.exe').Path
-          $p = Start-Process -FilePath $app -ArgumentList '--mode-ui-smoke' -PassThru -Wait -NoNewWindow
-          if ($p.ExitCode -ne 0) {
-            $diag = Join-Path $env:TEMP 'supra-mode-ui-smoke-errors.txt'
-            if (Test-Path $diag) { Get-Content $diag }
-            throw "MODE_UI_SMOKE_FAILED_$($p.ExitCode)"
+          Get-ChildItem wms/*.js | ForEach-Object {
+            node --check $_.FullName
+            if ($LASTEXITCODE -ne 0) { throw 'JS_SYNTAX_FAILED' }
           }
-      - name: Package and checksum
+          Get-ChildItem tests/dom/*.cjs | ForEach-Object {
+            node $_.FullName
+            if ($LASTEXITCODE -ne 0) { throw 'DOM_REGRESSION_FAILED' }
+          }
+      - name: Build release Windows x64
+        run: cargo +stable build --locked --release
+      - name: Native GUI and WebView2 smoke (synthetic, no WMS)
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force output | Out-Null
-          Compress-Archive -Path 'publish/*' -DestinationPath 'output/WmsPackingAssistant-win-x64.zip' -Force
-          $sha = (Get-FileHash 'output/WmsPackingAssistant-win-x64.zip' -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$sha  WmsPackingAssistant-win-x64.zip" | Set-Content -Encoding ascii 'output/WmsPackingAssistant-win-x64.zip.sha256'
-          Get-ChildItem output | Format-Table Name,Length
-      - name: Upload build artifact
-        uses: actions/upload-artifact@v4
+          $app = Resolve-Path 'target/release/supra-even-agent.exe'
+          foreach ($arg in @('--ui-smoke','--webview-smoke')) {
+            $p = Start-Process -FilePath $app -ArgumentList $arg -PassThru
+            if (!$p.WaitForExit(120000)) { $p.Kill(); throw "SMOKE_TIMEOUT_$arg" }
+            if ($p.ExitCode -ne 0) { throw "SMOKE_FAILED_${arg}_$($p.ExitCode)" }
+          }
+      - name: Package only approved distribution files
+        shell: pwsh
+        run: |
+          $version = ((Get-Content Cargo.toml | Select-String '^version = "([0-9]+\.[0-9]+\.[0-9]+)"$' | Select-Object -First 1).Matches[0].Groups[1].Value)
+          if ($env:GITHUB_REF -like 'refs/tags/v*' -and $env:GITHUB_REF_NAME -ne "v$version") { throw 'TAG_VERSION_MISMATCH' }
+          $exe = Get-Item target/release/supra-even-agent.exe
+          if ($exe.VersionInfo.ProductVersion -notlike "$version*") { throw 'EXE_VERSION_MISMATCH' }
+          New-Item -ItemType Directory -Force ../output,../dist | Out-Null
+          Copy-Item $exe.FullName ../dist/
+          Copy-Item ../Create-Desktop-Shortcut.cmd,../README.md ../dist/
+          Compress-Archive -Path '../dist/*' -DestinationPath '../output/SupraEvenAgent-win-x64.zip' -Force
+          $sha = (Get-FileHash '../output/SupraEvenAgent-win-x64.zip' -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$sha  SupraEvenAgent-win-x64.zip" | Set-Content -Encoding ascii '../output/SupraEvenAgent-win-x64.zip.sha256'
+          Copy-Item Cargo.lock ../output/Cargo.lock
+          Get-ChildItem ../output | Format-Table Name,Length
+      - uses: actions/upload-artifact@v4
         with:
-          name: WmsPackingAssistant-win-x64
+          name: SupraEvenAgent-win-x64
           path: output/*
           if-no-files-found: error
           retention-days: 30
-
   publish-release:
     needs: build-windows
-    if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -162,17 +75,18 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: WmsPackingAssistant-win-x64
+          name: SupraEvenAgent-win-x64
           path: output
-      - name: Publish immutable release files
+      - name: Publish immutable release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          version=$(sed -n 's/.*<Version>\(.*\)<\/Version>.*/\1/p' SupraAutoPackLe.csproj | head -n 1)
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then version="${GITHUB_REF_NAME#v}"; fi
-          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "INVALID_VERSION"; exit 1; fi
+          set -euo pipefail
+          version=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' rust-agent/Cargo.toml | head -1)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           tag="v$version"
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release $tag already exists; no overwrite"; exit 0
+            echo "Release already exists; no overwrite"; exit 0
           fi
-          gh release create "$tag" output/WmsPackingAssistant-win-x64.zip output/WmsPackingAssistant-win-x64.zip.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Hỗ trợ in tem chẵn & lẻ $tag" --generate-notes
+          (cd output && sha256sum --check SupraEvenAgent-win-x64.zip.sha256)
+          gh release create "$tag" output/SupraEvenAgent-win-x64.zip output/SupraEvenAgent-win-x64.zip.sha256 output/Cargo.lock --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Hỗ trợ nghiệp vụ hàng chẵn $tag" --notes-file README.md
