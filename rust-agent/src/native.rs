@@ -115,7 +115,7 @@ pub fn theme_mode()->u16{THEME_MODE.with(|d|d.get())}
 fn background()->HBRUSH{brush(if dark(){0x151c28}else{COLOR_BG})}
 fn field_palette(on:bool)->(u32,u32){if dark(){if on{(0xe7edf5,0x202b3c)}else{(0x8291a5,0x263140)}}else if on{(COLOR_NAVY,0xffffff)}else{(0x6e7681,0xe7edf5)}}
 fn title_theme(hwnd:HWND){let v=if dark(){1i32}else{0};unsafe{let _=DwmSetWindowAttribute(hwnd,20,&v,4);}}
-fn normal_grid(hwnd:HWND)->bool{matches!(unsafe{GetDlgCtrlID(hwnd)},310|323)}
+fn normal_grid(hwnd:HWND)->bool{matches!(unsafe{GetDlgCtrlID(hwnd)},310|323|937)}
 fn paint_grid_header(hwnd:HWND,dc:HDC){
     let mut area=RECT::default();unsafe{let _=GetClientRect(hwnd,&mut area);FillRect(dc,&area,brush(GRID_HEADER));SetBkMode(dc,TRANSPARENT);SetTextColor(dc,color(GRID_HEADER_TEXT));}
     let f=font_handle(unsafe{GetDpiForWindow(hwnd)}.max(96),11,true);
@@ -423,7 +423,8 @@ pub fn grid_rows(h:HWND,rows:&[Vec<String>]){
     }send(h,WM_SETREDRAW,1,0);invalidate(h);
 }
 pub fn grid_count(h:HWND)->usize{send(h,LVM_GETITEMCOUNT,0,0).max(0) as usize}
-pub fn grid_checkboxes(h:HWND){send(h,LVM_SETEXTENDEDLISTVIEWSTYLE,4,4);}
+pub fn grid_checkboxes(h:HWND){send(h,LVM_SETEXTENDEDLISTVIEWSTYLE,4,4);apply_child_theme(h,"SysListView32");}
+#[cfg(windows)]pub fn grid_palette_matches(h:HWND)->bool{let (fg,bg)=if dark()&&normal_grid(h){(GRID_TEXT,GRID_BG)}else{field_palette(true)};send(h,LVM_GETBKCOLOR,0,0)==color(bg).0 as isize&&send(h,LVM_GETTEXTBKCOLOR,0,0)==color(bg).0 as isize&&send(h,LVM_GETTEXTCOLOR,0,0)==color(fg).0 as isize&&((send(h,LVM_GETEXTENDEDLISTVIEWSTYLE,0,0)&LVS_EX_GRIDLINES as isize)!=0)==!dark()}
 pub fn grid_checked(h:HWND)->Vec<usize>{(0..grid_count(h)).filter(|i|send(h,LVM_GETITEMSTATE,*i,0xf000)&0xf000==0x2000).collect()}
 pub fn grid_set_checked(h:HWND,i:usize,on:bool){let item=LVITEMW{stateMask:LIST_VIEW_ITEM_STATE_FLAGS(0xf000),state:LIST_VIEW_ITEM_STATE_FLAGS(if on{0x2000}else{0x1000}),..Default::default()};send(h,LVM_SETITEMSTATE,i,&item as *const _ as isize);}
 pub fn grid_selected(h:HWND)->Option<usize>{let i=send(h,LVM_GETNEXTITEM,usize::MAX,LVNI_SELECTED as isize);if i<0{None}else{Some(i as usize)}}
