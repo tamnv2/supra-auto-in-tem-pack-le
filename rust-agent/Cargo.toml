@@ -1,6 +1,6 @@
 [package]
 name = "ho-tro-nghiep-vu-hang-chan"
-version = "2.0.1"
+version = "2.0.2"
 edition = "2021"
 publish = false
 
@@ -25,6 +25,7 @@ uuid = { version = "1", features = ["v4"] }
 winreg = "0.55"
 
 [build-dependencies]
+sha2 = "0.10"
 winresource = "0.1"
 
 [profile.release]

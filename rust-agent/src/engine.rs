@@ -197,10 +197,10 @@ fn correct(views:&mut Views,so:&str,q:u32,generation:u64,c:&AtomicBool,marker:&R
     let v=views.get(Page::Correction)?;v.active(false)?;let _=v.suspend_idle();Ok(())
 }
 /// HTTP worker never takes a COM or HWND object; only local paths/validated SO.
-pub fn gather_worker(root:PathBuf,profile:PathBuf,operation:GatherOperation,c:Arc<AtomicBool>)->Result<()>{
+pub fn gather_worker(root:PathBuf,operation:GatherOperation,c:Arc<AtomicBool>)->Result<()>{
     let(tx,rx)=mpsc::channel();
     thread::spawn(move||{let result=(||{
-        let g=Gather::new(root,profile).map_err(msg)?;
+        let g=Gather::new(root).map_err(msg)?;
         match operation{GatherOperation::Startup=>g.startup(&c).map(|_|()),GatherOperation::Login=>g.login(&c),GatherOperation::Logout=>g.logout(&c),GatherOperation::Order(so)=>g.run(&so,&c)}.map_err(msg)
     })();let _=tx.send(result);});
     // Even if a user cancels, do not return until the HTTP worker releases its operation lock.
@@ -209,16 +209,16 @@ pub fn gather_worker(root:PathBuf,profile:PathBuf,operation:GatherOperation,c:Ar
     }
 }
 pub enum GatherOperation{Startup,Login,Logout,Order(String)}
-pub fn run(views:&mut Views,so:&str,generation:u64,c:Arc<AtomicBool>,operator:&mut impl Operator,profile:&Path)->Result<()>{
+pub fn run(views:&mut Views,so:&str,generation:u64,c:Arc<AtomicBool>,operator:&mut impl Operator)->Result<()>{
     let marker=ReviewMarker::new(&views.root);
     if marker.pending(){return Err("Thao tác trước chưa được xác minh. Kiểm tra WMS trước khi mở khóa.".into());}
     if !workflow::valid_so(so){return Err("Mã SO không hợp lệ (5–50 ký tự A-Z, số, _ hoặc -).".into());}
-    let result=run_inner(views,so,generation,c,operator,profile,&marker);
+    let result=run_inner(views,so,generation,c,operator,&marker);
     views.set_idle();
     if result.is_err()&&marker.pending(){operator.status("CẢNH BÁO · Có thể đã gửi lệnh. Kiểm tra WMS trước khi mở khóa.");}
     result
 }
-fn run_inner(views:&mut Views,so:&str,generation:u64,c:Arc<AtomicBool>,op:&mut impl Operator,profile:&Path,marker:&ReviewMarker)->Result<()>{
+fn run_inner(views:&mut Views,so:&str,generation:u64,c:Arc<AtomicBool>,op:&mut impl Operator,marker:&ReviewMarker)->Result<()>{
     let root=views.root.clone();let sessions=Sessions::new(root.clone());let mut store=BusinessStore::new(root.clone());
     let mut pending:Option<(String,u32,String)>=None;
     let mut gathered=false;let mut reuse_print=false;
@@ -237,7 +237,7 @@ fn run_inner(views:&mut Views,so:&str,generation:u64,c:Arc<AtomicBool>,op:&mut i
         if !p.status_valid&&p.gather_eligible&&!gathered{
             let v=views.get(Page::Sku)?;v.active(false)?;let _=v.suspend_idle();
             op.status("ĐANG TẬP KẾT · Chưa in tem");
-            gather_worker(root.clone(),profile.into(),GatherOperation::Order(so.into()),c.clone())?;
+            gather_worker(root.clone(),GatherOperation::Order(so.into()),c.clone())?;
             still(views,generation,&c)?;
             views.get(Page::Print)?.navigate(&url)?;
             let verified=wait_print(views,so,generation,&c,None,"Xác minh trạng thái sau tập kết",30,|p|p.status_valid&&p.tab_ready&&p.sku_known);

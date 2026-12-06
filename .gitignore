@@ -10,3 +10,6 @@
 *.jsonl
 *.xlsx
 *.zip
+
+**/gather-profile*.json
+**/hy1-profile.json

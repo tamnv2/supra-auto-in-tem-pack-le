@@ -1,4 +1,4 @@
-# Hỗ trợ nghiệp vụ hàng chẵn — v2.0.1
+# Hỗ trợ nghiệp vụ hàng chẵn — v2.0.2
 
 **Phát triển hệ thống - tamnv2 Pick Pack 1291**
 
@@ -6,7 +6,7 @@ Công cụ Windows x64 portable viết bằng Rust, giao diện Win32 native, We
 
 ## Sử dụng
 1. Thoát bản cũ trước khi mở bản mới. Giải nén toàn bộ ZIP vào thư mục riêng, chạy `ho-tro-nghiep-vu-hang-chan.exe`. Không cần .NET hoặc quyền admin. Cần Microsoft Edge WebView2 Runtime (Evergreen) trên máy.
-2. Nếu máy đã có tập kết HY1 trên v1.8.20, chương trình tìm cấu hình đúng phiên bản ở thư mục dữ liệu, cạnh EXE và các thư mục cùng cấp; nếu chưa có, vào TÀI KHOẢN TẬP KẾT > NẠP CẤU HÌNH HY1 để chọn file `gather-profile.json` từ bản cũ. Cấu hình được kiểm tra hash và lưu riêng tại máy. File này không có trong bản public. Không chia sẻ cấu hình/tài khoản.
+2. Bản phát hành chính thức đã tích hợp cấu hình HY1 trong EXE; không cần nạp JSON. Tài khoản, xác thực và phiên DPAPI tại máy giữ nguyên. Không chứa mật khẩu, token hay client secret trong EXE.
 3. Đăng nhập WMS trên trình duyệt tích hợp, chọn máy in đúng rồi xác nhận SUPRA SẴN SÀNG. Quét SO và Enter. Kiểm tra SKU hoàn tất trước khi hiển thị xác nhận số kiện. Đơn 1 SKU/1 kiện tự in sau khi kiểm tra đầy đủ và không có SKU cảnh báo. Các trường hợp còn lại xác nhận số kiện; SKU cảnh báo luôn yêu cầu kiểm tra. Nếu sửa kiện phải kiểm tra số mới trên WMS.
 4. Tập kết giữ phiên HY1 đã lưu; chỉ chủ động đăng xuất ở tab Tài khoản tập kết. Nếu hệ thống thu hồi phiên, phải đăng nhập lại chủ động.
 5. Dữ liệu giữ tại `%LOCALAPPDATA%\SupraAutoPackLe`: danh sách SKU, lịch sử in tem/sửa kiện, cài đặt và tài khoản/phiên tập kết DPAPI. Không xóa dữ liệu cũ. Sao lưu thư mục khi phần mềm đã đóng trước khi nâng cấp. Không chạy hai phiên bản đồng thời. Nếu quay lại v1.8.20 sau khi thay tài khoản trên v2, chủ động đăng xuất phiên trước.
@@ -20,3 +20,6 @@ Nếu có bất kỳ vấn đề gì, xin liên hệ ngay người phát triển
 
 ## v2.0.1
 Tab THÔNG TIN PHẦN MỀM ngoài cùng bên phải; tự khởi động và xóa dữ liệu WebView2 chuyển vào CÀI ĐẶT, bỏ nút thử lại thiết lập máy in. Giữ tab WMS khi sẵn sàng. Dừng in không hỏi lại, cảnh báo góc màn hình 5 giây; yêu cầu đang gửi chỉ có thể kết thúc khi WMS trả về, không gửi tiếp. Khi xử lý có thể dùng các tab, SKU, lịch sử và xuất báo cáo; thao tác xung đột cùng phiên WMS/HY1 phải chờ. Nếu sửa danh sách SKU giữa một đơn, dừng an toàn trước in và yêu cầu quét lại.
+
+## v2.0.2
+Cấu hình chỉ HY1, nhúng tại thời điểm build từ biến bảo mật CI `HY1_PROFILE_JSON`. Không đưa JSON gốc lên mã nguồn, không quét thư mục hoặc tạo file cấu hình khi chạy. Bản build kiểm thử không có cấu hình chỉ dùng kiểm thử giả lập; không đóng gói phát hành. Bản chính thức bắt buộc kiểm tra SHA256 và smoke profile không kết nối mạng trước khi phát hành. Nội dung nhúng trong EXE có thể được trích xuất, không phải cơ chế bảo mật bí mật xác thực.
