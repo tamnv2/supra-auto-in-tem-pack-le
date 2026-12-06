@@ -21,11 +21,16 @@ jobs:
       - shell: pwsh
         run: |
           $app = Resolve-Path 'target/release/supra-even-agent.exe'
-          $p = Start-Process -FilePath $app -ArgumentList '--ui-smoke' -PassThru -Wait
+          $p = Start-Process -FilePath $app -ArgumentList '--ui-smoke' -PassThru
+          if (!$p.WaitForExit(30000)) { $p.Kill(); throw 'UI_SMOKE_TIMEOUT' }
           if ($p.ExitCode -ne 0) { throw "UI_SMOKE_FAILED_$($p.ExitCode)" }
       - shell: pwsh
         run: |
           Get-ChildItem wms/*.js | ForEach-Object {
             node --check $_.FullName
             if ($LASTEXITCODE -ne 0) { throw 'JS_SYNTAX_FAILED' }
+          }
+          Get-ChildItem tests/dom/*.cjs | ForEach-Object {
+            node $_.FullName
+            if ($LASTEXITCODE -ne 0) { throw 'DOM_REGRESSION_FAILED' }
           }

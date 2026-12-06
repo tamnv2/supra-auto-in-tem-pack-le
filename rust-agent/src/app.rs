@@ -151,7 +151,7 @@ impl App{
         let review=ReviewMarker::new(&self.root).pending();
         for (id,c) in &self.controls{
             if (NAV..NAV+7).contains(id)||matches!(*id,SHOW|READY|EXPORT_CORRECTION|REVIEW|WEB_HIDE|WEB_PRINT|WEB_CORRECTION|WEB_SKU|WEB_DONE|AUTOSTART|CLEAR_BROWSER|PRINTER|HY_SAVE|HY_CLEAR|HY_LOGIN|HY_LOGOUT|CLIENT_SAVE|CLIENT_CLEAR|ACTIVATE|SKU_ADD|SKU_EDIT|SKU_DELETE|HISTORY_FOLDER|HISTORY_EXPORT|HISTORY_DATE|HY_USER|HY_PASS|CLIENT_USER|CLIENT_PASS){
-                n::enable(c.h,!self.busy);
+                n::enable(c.h,!self.busy&&(*id!=HISTORY_EXPORT||n::get_text(self.h(HISTORY_STATE)).is_empty()));
             }
         }
         let ready=self.ready.is_some()&&self.views.as_ref().is_some_and(|v|!v.failed()&&Some(v.generation())==self.ready);

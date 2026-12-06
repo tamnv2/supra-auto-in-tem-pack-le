@@ -7,7 +7,7 @@
         el?.getAttribute?.('title') || el?.innerText || el?.textContent || '');
       const validRoute = () => location.protocol === 'https:' &&
         location.hostname === 'wms-supra.winmart.vn' &&
-        ['/sft3/app/saleorder/list','/sft3/app/saleorder/packing']
+        ['/sft3/app/saleorder/list']
           .includes(location.pathname.replace(/\/+$/,''));
       const visible = el => !!el && el.isConnected !== false &&
         el.getClientRects().length > 0 &&

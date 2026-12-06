@@ -258,7 +258,7 @@ impl Modal{
             if got<=0{if got==0{unsafe{PostQuitMessage(msg.wParam.0 as i32);}}return EXIT;}
             if msg.message==WM_KEYDOWN{
                 if msg.wParam.0==VK_ESCAPE.0 as usize{return cancel_id;}
-                if msg.wParam.0==VK_RETURN.0 as usize&&multiline!=Some(unsafe{GetFocus()}){return default;}
+                if msg.wParam.0==VK_RETURN.0 as usize&&multiline!=Some(unsafe{GetFocus()}){let id=unsafe{GetDlgCtrlID(GetFocus())} as u16;return if [OK,BACK,EXIT].contains(&id){id}else{default};}
             }
             unsafe{if !IsDialogMessageW(self.hwnd,&msg).as_bool(){let _=TranslateMessage(&msg);DispatchMessageW(&msg);}}
         }

@@ -97,8 +97,9 @@ struct Response{status:u16,bytes:Vec<u8>}
 trait Transport{fn post(&self,url:Url,token:Option<&str>,body:Body)->Result<Response>;}
 struct Http(Client);
 impl Http{fn new()->Result<Self>{
-    Client::builder().redirect(reqwest::redirect::Policy::none()).retry(reqwest::retry::never())
-        .timeout(Duration::from_secs(60)).user_agent("SupraEvenAgent/2.0.0").build().map(Self).map_err(|_|fail("Không khởi tạo được kết nối tập kết."))
+    static CLIENT:std::sync::OnceLock<std::result::Result<Client,reqwest::Error>>=std::sync::OnceLock::new();
+    CLIENT.get_or_init(||Client::builder().redirect(reqwest::redirect::Policy::none()).retry(reqwest::retry::never())
+        .timeout(Duration::from_secs(60)).pool_idle_timeout(Duration::from_secs(60)).user_agent("SupraEvenAgent/2.0.0").build()).as_ref().map(|c|Self(c.clone())).map_err(|_|fail("Không khởi tạo được kết nối tập kết."))
 }}
 impl Transport for Http{
     fn post(&self,url:Url,token:Option<&str>,body:Body)->Result<Response>{

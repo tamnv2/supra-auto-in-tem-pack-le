@@ -221,12 +221,12 @@ pub fn run(views:&mut Views,so:&str,generation:u64,c:Arc<AtomicBool>,operator:&m
 fn run_inner(views:&mut Views,so:&str,generation:u64,c:Arc<AtomicBool>,op:&mut impl Operator,profile:&Path,marker:&ReviewMarker)->Result<()>{
     let root=views.root.clone();let sessions=Sessions::new(root.clone());let mut store=BusinessStore::new(root.clone());
     let mut pending:Option<(String,u32,String)>=None;
-    let mut gathered=false;
+    let mut gathered=false;let mut reuse_print=false;
     loop{
         still(views,generation,&c)?;
         op.status("ĐANG KIỂM TRA SO · Chưa in tem");
         let url=browser::detail(so)?;
-        let v=views.ensure(Page::Print)?;v.active(true)?;v.navigate(&url)?;
+        let v=views.ensure(Page::Print)?;v.active(true)?;if !reuse_print{v.navigate(&url)?;}reuse_print=false;
         let v=views.ensure(Page::Sku)?;v.active(true)?;v.navigate(&url)?;
         let mut watch=store::read_watch(&root).map_err(storage)?;
         let mut scan=Scan::new(so,watch.iter().map(|x|x.sku.clone()).collect());
@@ -242,7 +242,7 @@ fn run_inner(views:&mut Views,so:&str,generation:u64,c:Arc<AtomicBool>,op:&mut i
             views.get(Page::Print)?.navigate(&url)?;
             let verified=wait_print(views,so,generation,&c,None,"Xác minh trạng thái sau tập kết",30,|p|p.status_valid&&p.tab_ready&&p.sku_known);
             if verified.is_err(){return Err("Đã gửi tập kết nhưng chưa xác minh được trạng thái. Kiểm tra WMS, không tập kết lại.".into());}
-            sessions.confirm_pending(so).map_err(storage)?;gathered=true;continue;
+            sessions.confirm_pending(so).map_err(storage)?;gathered=true;reuse_print=true;continue;
         }
         if !p.status_valid{return Err("SO chưa có trạng thái 'Đã lưu trữ hàng sau đóng gói'.".into());}
         if p.sku_count<1{return Err("Không xác minh được Tổng SKU từ WMS.".into());}
