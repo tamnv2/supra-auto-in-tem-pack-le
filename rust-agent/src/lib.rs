@@ -30,3 +30,6 @@ pub mod printer;
 
 #[cfg(windows)]
 pub mod native;
+
+#[cfg(windows)]
+pub mod app;

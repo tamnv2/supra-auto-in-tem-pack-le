@@ -19,7 +19,7 @@ fn color(rgb:u32)->COLORREF{COLORREF(((rgb>>16)&255)|(rgb&0xff00)|((rgb&255)<<16
 pub fn wide(s:&str)->Vec<u16>{s.encode_utf16().chain(Some(0)).collect()}
 fn instance()->Result<HINSTANCE>{unsafe{GetModuleHandleW(None).map(|m|HINSTANCE(m.0)).map_err(|e|e.to_string())}}
 fn failure(e:impl std::fmt::Display)->String{e.to_string()}
-#[derive(Clone,Copy,Debug)]pub enum Event{Command(u16),Resize,Tick,Close}
+#[derive(Clone,Copy,Debug)]pub enum Event{Command(u16),Resize,Tick(usize),Close}
 thread_local!{
     static EVENTS:RefCell<VecDeque<Event>>=RefCell::new(VecDeque::new());
     static BUSY:Cell<bool>=const{Cell::new(false)};
@@ -98,7 +98,7 @@ pub fn checkbox(parent:HWND,text:&str,id:u16)->Result<HWND>{
 pub fn checked(hwnd:HWND)->bool{send(hwnd,BM_GETCHECK,0,0)==BST_CHECKED.0 as isize}
 pub fn set_checked(hwnd:HWND,yes:bool){send(hwnd,BM_SETCHECK,if yes{BST_CHECKED.0 as usize}else{BST_UNCHECKED.0 as usize},0);}
 pub fn edit(parent:HWND,text:&str,id:u16,pt:i32,extra:u32,max:usize)->Result<HWND>{
-    let h=child(parent,"EDIT",text,id,WS_TABSTOP|WINDOW_STYLE(ES_AUTOHSCROLL as u32|extra),WS_EX_CLIENTEDGE,pt,pt>16)?;
+    let h=child(parent,"EDIT",text,id,WS_TABSTOP|WINDOW_STYLE(if extra & ES_MULTILINE as u32 != 0 {extra}else{ES_AUTOHSCROLL as u32|extra}),WS_EX_CLIENTEDGE,pt,pt>16)?;
     if max>0{send(h,EM_SETLIMITTEXT,max,0);}Ok(h)
 }
 pub fn browser_parent(parent:HWND,id:u16)->Result<HWND>{child(parent,"STATIC","",id,WS_CLIPCHILDREN|WS_CLIPSIBLINGS,WINDOW_EX_STYLE(0),10,false)}
@@ -177,7 +177,10 @@ fn common_proc(hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->Option<LRESULT>{
             }Some(LRESULT(1))
         }
         WM_CTLCOLORSTATIC=>{
-            let dc=HDC(w.0 as *mut c_void);unsafe{SetTextColor(dc,color(COLOR_NAVY));SetBkMode(dc,TRANSPARENT);}
+            let dc=HDC(w.0 as *mut c_void);
+            let id=unsafe{GetDlgCtrlID(HWND(l.0 as *mut c_void))};
+            let rgb=match id{910=>0x006931,911|912=>0xa52824,913=>0x146a3e,_=>COLOR_NAVY};
+            unsafe{SetTextColor(dc,color(rgb));SetBkMode(dc,TRANSPARENT);}
             Some(LRESULT(background().0 as isize))
         }
         _=>None
@@ -209,7 +212,8 @@ unsafe extern "system" fn main_proc(hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->LRESUL
         WM_GETMINMAXINFO=>{
             if l.0!=0{let p=unsafe{&mut *(l.0 as *mut MINMAXINFO)};p.ptMinTrackSize.x=scale(hwnd,1040);p.ptMinTrackSize.y=scale(hwnd,675);}LRESULT(0)
         }
-        WM_TIMER=>{enqueue(Event::Tick);LRESULT(0)}
+        WM_TIMER=>{enqueue(Event::Tick(w.0));LRESULT(0)}
+        WM_APP=>{enqueue(Event::Tick(3));LRESULT(0)}
         WM_CLOSE=>{
             if BUSY.with(|b|b.get()){warn(hwnd,"Đang xử lý","Đang thực hiện nghiệp vụ. Không được đóng ứng dụng giữa thao tác.");}
             else{enqueue(Event::Close);}LRESULT(0)
@@ -225,7 +229,7 @@ unsafe extern "system" fn modal_proc(hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->LRESU
             let id=(w.0&0xffff) as u16;let code=(w.0>>16)&0xffff;
             if (code==0&&[OK,BACK,EXIT].contains(&id))||(id==MODAL_LIST&&code==LBN_DBLCLK as usize){MODAL_RESULT.with(|r|r.set(if id==MODAL_LIST{OK as i32}else{id as i32}));}LRESULT(0)
         }
-        WM_CLOSE=>{MODAL_RESULT.with(|r|r.set(EXIT as i32));LRESULT(0)}
+        WM_CLOSE=>{MODAL_RESULT.with(|r|r.set(903));LRESULT(0)}
         _=>unsafe{DefWindowProcW(hwnd,msg,w,l)}
     }
 }
@@ -243,16 +247,17 @@ impl Modal{
     }
     pub fn label(&mut self,text:&str,id:u16,pt:i32,bold:bool,center:bool,x:i32,y:i32,w:i32,h:i32)->Result<HWND>{let c=label(self.hwnd,text,id,pt,bold,center)?;Ok(self.place(c,x,y,w,h))}
     pub fn button(&mut self,text:&str,id:u16,x:i32,y:i32,w:i32,h:i32)->Result<HWND>{let c=button(self.hwnd,text,id)?;Ok(self.place(c,x,y,w,h))}
-    pub fn wait(&self,default:u16,multiline:Option<HWND>,focus_on:Option<HWND>)->u16{
+    pub fn wait(&self,default:u16,multiline:Option<HWND>,focus_on:Option<HWND>)->u16{self.wait_cancel(default,EXIT,multiline,focus_on)}
+    pub fn wait_cancel(&self,default:u16,cancel_id:u16,multiline:Option<HWND>,focus_on:Option<HWND>)->u16{
         MODAL_RESULT.with(|r|r.set(-1));show(self.hwnd,true);
         if let Some(h)=focus_on{focus(h);}
         let mut msg=MSG::default();
         loop{
-            let r=MODAL_RESULT.with(|r|r.get());if r>=0{return r as u16;}
+            let r=MODAL_RESULT.with(|r|r.get());if r>=0{return if r==903{cancel_id}else{r as u16};}
             let got=unsafe{GetMessageW(&mut msg,None,0,0)}.0;
             if got<=0{if got==0{unsafe{PostQuitMessage(msg.wParam.0 as i32);}}return EXIT;}
             if msg.message==WM_KEYDOWN{
-                if msg.wParam.0==VK_ESCAPE.0 as usize{return EXIT;}
+                if msg.wParam.0==VK_ESCAPE.0 as usize{return cancel_id;}
                 if msg.wParam.0==VK_RETURN.0 as usize&&multiline!=Some(unsafe{GetFocus()}){return default;}
             }
             unsafe{if !IsDialogMessageW(self.hwnd,&msg).as_bool(){let _=TranslateMessage(&msg);DispatchMessageW(&msg);}}

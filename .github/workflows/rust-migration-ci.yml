@@ -20,6 +20,11 @@ jobs:
       - run: cargo +stable build --release
       - shell: pwsh
         run: |
+          $app = Resolve-Path 'target/release/supra-even-agent.exe'
+          $p = Start-Process -FilePath $app -ArgumentList '--ui-smoke' -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "UI_SMOKE_FAILED_$($p.ExitCode)" }
+      - shell: pwsh
+        run: |
           Get-ChildItem wms/*.js | ForEach-Object {
             node --check $_.FullName
             if ($LASTEXITCODE -ne 0) { throw 'JS_SYNTAX_FAILED' }
