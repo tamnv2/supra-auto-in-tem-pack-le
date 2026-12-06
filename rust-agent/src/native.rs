@@ -547,7 +547,7 @@ fn common_proc(_hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->Option<LRESULT>{
                 return match cd.nmcd.dwDrawStage.0{
                     1=>Some(LRESULT(0x20)),
                     0x00010001=>{
-                        let selected=send(header.hwndFrom,LVM_GETITEMSTATE,cd.nmcd.dwItemSpec,LVIS_SELECTED as isize)&LVIS_SELECTED as isize!=0;
+                        let selected=send(header.hwndFrom,LVM_GETITEMSTATE,cd.nmcd.dwItemSpec,LVIS_SELECTED.0 as isize)&LVIS_SELECTED.0 as isize!=0;
                         cd.clrText=color(if selected{0xe5edf7}else{GRID_TEXT});
                         cd.clrTextBk=color(if selected{GRID_SELECTION}else if cd.nmcd.dwItemSpec%2==0{GRID_BG}else{GRID_ALT});
                         Some(LRESULT(2))
