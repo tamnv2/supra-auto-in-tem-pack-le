@@ -97,7 +97,7 @@ impl Views{
 }
 pub enum Decision{Print,Correct,Exit}
 pub enum CorrectionDecision{Submit(u32,workflow::CorrectionReason),Back,Exit}
-pub struct Confirmation{pub heading:String,pub count:String,pub can_print:bool,pub total_rows:u32,pub matches:Vec<Match>,pub all_skus:Vec<Match>,pub instructions:String}
+pub struct Confirmation{pub heading:String,pub count:String,pub can_print:bool,pub matches:Vec<Match>,pub all_skus:Vec<Match>}
 pub trait Operator{
     fn status(&mut self,message:&str);
     fn confirm(&mut self,data:&Confirmation)->Decision;
@@ -275,8 +275,7 @@ fn run_inner(views:&mut Views,so:&str,generation:u64,c:Arc<AtomicBool>,op:&mut i
         let count=if p.range_valid{format!("{:02} KIỆN",p.finish)}else{format!("{raw} KIỆN")};
         let can_print=p.printable();
         let heading=if can_print{"XÁC NHẬN SỐ KIỆN"}else if raw.contains('.')||raw.contains(','){"SỐ KIỆN THẬP PHÂN KHÔNG HỢP LỆ"}else{"SỐ KIỆN / PHẠM VI KHÔNG HỢP LỆ"};
-        let instructions=if can_print{"Yêu cầu người lấy hàng đọc số kiện thực tế để đối chiếu.\nIn phiếu kiểm và rà soát lại đúng số kiện.\nĐúng: OK để in tem. Sai: Sửa lại số kiện."}else{"Vui lòng in phiếu kiểm và rà soát lại đúng số kiện để sửa kiện.\nPhần mềm không tự làm tròn hoặc in với số kiện không hợp lệ."};
-        let data=Confirmation{heading:heading.into(),count:count.clone(),can_print,total_rows:scan.total,matches:scan.matches,all_skus:scan.all_skus,instructions:instructions.into()};
+        let data=Confirmation{heading:heading.into(),count:count.clone(),can_print,matches:scan.matches,all_skus:scan.all_skus};
         let confirmed_at=if can_print&&workflow::auto_print(p.cartons(),scan.finished,data.matches.len()){
             op.status("1 SKU · 1 KIỆN · Không có SKU cảnh báo · Tự động in tem");Some(now())
         }else{loop{

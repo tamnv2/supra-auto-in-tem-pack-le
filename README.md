@@ -1,4 +1,4 @@
-# Hỗ trợ nghiệp vụ hàng chẵn — v2.0.4
+# Hỗ trợ nghiệp vụ hàng chẵn — v2.0.5
 
 **Phát triển hệ thống - tamnv2 Pick Pack 1291**
 
@@ -32,3 +32,9 @@ Giao diện 5 tab; lịch sử ngay trong In tem chẵn, tài khoản và xác t
 - Lưu SKU ảnh hưởng riêng, tương thích dữ liệu cũ. Excel bổ sung cột SKU ảnh hưởng và sheet Chi tiết SKU; không làm mất mã khi danh sách dài.
 - Thông báo chỉ OK chuyển thành thông báo góc dưới phải màn hình, 5 giây, không chiếm focus. Hộp xác nhận có quyết định vẫn giữ nguyên; lỗi khởi tạo cửa sổ nghiêm trọng có fallback Windows nếu không tạo được thông báo.
 - Icon Windows native và màu nút theo mục đích: xác nhận/lưu xanh lá, thao tác thường/xuất file xanh dương, sửa màu hổ phách, xóa/dừng đỏ, thoát/quay lại xám. Không bổ sung mạng, telemetry hoặc dữ liệu nhạy cảm.
+
+## v2.0.5
+- Lịch sử in tem và Excel lịch sử xếp thời điểm mới nhất trước; cùng thời điểm ưu tiên lượt ghi cuối. Dừng in tem đứng đầu, ẩn/hiện trình duyệt đứng kế, báo cáo sửa kiện cuối; nút mở khóa chỉ xuất hiện khi cần đối chiếu. Đổi tên Xuất Excel lịch sử; tăng cỡ và độ đậm tiêu đề.
+- Mục Thông tin phần mềm có năm nhóm nội dung minh bạch, phi thương mại, bảo mật, lưu trữ, kết nối và giới hạn, hỗ trợ. Văn bản có thể cuộn và sao chép; không cam kết bảo mật tuyệt đối.
+- Hộp xác nhận loại bỏ các dòng hướng dẫn lặp; bảng SKU cao theo số dòng, tối đa 8 dòng nhìn thấy cùng lúc, cuộn khi nhiều hơn. Vẫn giữ cảnh báo bắt buộc và chặn in nếu số kiện không hợp lệ.
+- Nút X thu xuống khay hệ thống, bấm icon mở lại; chuột phải chọn Mở phần mềm hoặc Thoát. Không đăng xuất khi thu nhỏ; không thoát giữa nghiệp vụ hoặc khi phiên tập kết khởi tạo. Nếu Windows không tạo được biểu tượng khay, thu xuống taskbar và có lệnh Thoát dự phòng ở menu hệ thống. Bản build không thêm dịch vụ nền, không telemetry, giữ dữ liệu cũ.

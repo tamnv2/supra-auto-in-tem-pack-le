@@ -30,7 +30,8 @@ impl BusinessStore {
     pub fn prints(&self,day:NaiveDate)->io::Result<Vec<PrintEntry>>{
         let mut rows:Vec<PrintEntry>=lines(&self.history_dir().join(format!("{day}.jsonl")))?;
         for r in &rows{if r.day()?!=day{return Err(invalid());}}
-        rows.sort_by_key(|r|timestamp(&r.confirmed_at).ok());Ok(rows)
+        // Newest first; reverse append order for equal timestamps.
+        rows.reverse();rows.sort_by_key(|r|std::cmp::Reverse(timestamp(&r.confirmed_at).ok()));Ok(rows)
     }
     pub fn append_print(&mut self,row:&PrintEntry)->io::Result<()>{
         let day=row.day()?;fs::create_dir_all(self.history_dir())?;
@@ -108,6 +109,14 @@ pub fn learn_names(rows:&mut [WatchItem],matches:&[(String,String)],now:&str)->i
 mod tests{
     use super::*;
     const NOW:&str="2026-12-06T20:00:00";
+    #[test]fn history_newest_first_even_when_appended_out_of_order(){
+        let d=tempfile::tempdir().unwrap();let mut store=BusinessStore::new(d.path().into());
+        for (so,confirmed_at) in [("SO123","2026-12-06T20:00:00"),("SO124","2026-12-06T21:00:00"),("SO125","2026-12-06T19:00:00"),("SO126","2026-12-06T21:00:00")]{
+            store.append_print(&PrintEntry{so:so.into(),confirmed_at:confirmed_at.into(),cartons:2}).unwrap();
+        }
+        let rows=store.prints(NaiveDate::from_ymd_opt(2026,12,6).unwrap()).unwrap();
+        assert_eq!(rows.iter().map(|r|r.so.as_str()).collect::<Vec<_>>(),vec!["SO126","SO124","SO123","SO125"]);
+    }
     #[test]fn wire_format(){
         let r:PrintEntry=serde_json::from_str(r#"{"ConfirmedAt":"2026-12-06T20:00:00","SO":"SO123","Cartons":2}"#).unwrap();
         assert_eq!(r.day().unwrap().to_string(),"2026-12-06");assert_eq!(serde_json::to_value(r).unwrap()["SO"],"SO123");
