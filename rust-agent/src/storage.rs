@@ -238,5 +238,17 @@ pub fn relocate(source:&Path,target:&Path,loc:&Location,config:&Path)->io::Resul
     #[test]fn relocate_and_restore_keep_source_and_pending(){let d=tempfile::tempdir().unwrap();let a=d.path().join("old");let b=d.path().join("new");let config=d.path().join("location.json");fixture(&a);
         let loc=Location{root:a.clone(),backups:vec![]};let next=relocate(&a,&b,&loc,&config).unwrap();assert!(a.exists());assert_eq!(fs::read(b.join("gather-pending-x.lock")).unwrap(),b"pending");
         fs::write(b.join("PrintHistory/new.jsonl"),b"new").unwrap();let back=relocate(&b,&a,&next,&config).unwrap();assert_eq!(normalized(&back.root),normalized(&a));assert!(a.join("PrintHistory/new.jsonl").exists());assert!(b.exists());assert_eq!(back.backups.len(),2);}
+    #[cfg(windows)]
+    #[test]fn locked_source_is_not_moved(){
+        let d=tempfile::tempdir().unwrap();let a=d.path().join("source");let b=d.path().join("target");fixture(&a);
+        let l=Location{root:a.clone(),backups:vec![]};let c=d.path().join("location.json");
+        let held=OpenOptions::new().read(true).share_mode(0).open(a.join("sku-watch.json")).unwrap();
+        assert!(relocate(&a,&b,&l,&c).is_err());assert!(!c.exists());assert!(!b.exists());drop(held);assert_eq!(fs::read(a.join("sku-watch.json")).unwrap(),b"[]");
+    }
+    #[test]fn failed_config_commit_keeps_source(){
+        let d=tempfile::tempdir().unwrap();let a=d.path().join("source");let b=d.path().join("target");fixture(&a);
+        let l=Location{root:a.clone(),backups:vec![]};let c=d.path().join("absent/location.json");
+        assert!(relocate(&a,&b,&l,&c).is_err());assert!(!b.exists());assert!(a.join("PrintHistory/a.jsonl").exists());
+    }
     #[test]fn refuse_overlap_existing_and_failed_copy(){let d=tempfile::tempdir().unwrap();let a=d.path().join("old");let b=d.path().join("exists");fixture(&a);fs::create_dir(&b).unwrap();let l=Location{root:a.clone(),backups:vec![]};let c=d.path().join("location.json");assert!(relocate(&a,&b,&l,&c).is_err());assert!(relocate(&a,&a.join("nested"),&l,&c).is_err());assert!(!c.exists());assert!(a.join("sku-watch.json").exists());}
 }
