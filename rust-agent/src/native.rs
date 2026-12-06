@@ -231,7 +231,7 @@ fn label_colors(id:u16,text:&str)->(u32,u32){
         1060=>(0xffffff,COLOR_BLUE),
         1035|1045 if text.starts_with("Đã")||text.starts_with("Máy đã")=>(0x064e3b,0xd1fae5),
         1003 if text.starts_with("CẢNH BÁO")||text.starts_with("LỖI")=>(0xffffff,0xb91c1c),
-        1003 if text.starts_with("ĐANG")||text.starts_with("THIẾT LẬP")=>(0x1e40af,0xe7f0ff),
+        1003 if text.starts_with("ĐANG")||text.starts_with("THIẾT LẬP")||text.starts_with("1 SKU · 1 KIỆN")=>(0x1e40af,0xe7f0ff),
         1003 if text.starts_with("ĐÃ DỪNG")||text.starts_with("ĐÃ THOÁT")=>(0x92400e,0xfef3c7),
         1003 if text.starts_with("SẴN SÀNG")||text.starts_with("SUPRA SẴN SÀNG")||text.starts_with("HOÀN TẤT")=>(0x176039,0xe1f3e8),
         1003=>(COLOR_GRAY,0xe7edf5),
@@ -249,7 +249,7 @@ fn draw_label(d:&DRAWITEMSTRUCT,id:u16){
         let align=if id==190{DT_RIGHT}else if style&0x0200!=0{DT_CENTER}else{DT_LEFT};
         let mut rect=d.rcItem;let pad=scale(d.hwndItem,if matches!(id,1003|1060){10}else{2});rect.left+=pad;rect.right-=pad;
         let mut buf=wide(&text);
-        if !text.contains('\n')&&!matches!(id,1003|1011..=1016|1021|1033|1043|1046|1062|931|914){
+        if !text.contains('\n')&&!matches!(id,1003|1011..=1016|1021|1033|1041|1043|1046|1062|931|914){
             DrawTextW(d.hDC,&mut buf,&mut rect,align|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
         }else{
             let mut measured=rect;DrawTextW(d.hDC,&mut buf,&mut measured,DT_CALCRECT|DT_WORDBREAK|DT_NOPREFIX);
@@ -270,7 +270,7 @@ fn common_proc(_hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->Option<LRESULT>{
             let header=unsafe{&*(l.0 as *const NMHDR)};
             if header.idFrom!=932||header.code!=NM_CUSTOMDRAW{return None;}
             let cd=unsafe{&mut *(l.0 as *mut NMLVCUSTOMDRAW)};
-            match cd.nmcd.dwDrawStage{
+            match cd.nmcd.dwDrawStage.0{
                 1=>Some(LRESULT(0x20)),
                 0x00010001=>Some(LRESULT(0x20)),
                 0x00030001=>{
@@ -297,8 +297,9 @@ fn common_proc(_hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->Option<LRESULT>{
             let disabled=(d.itemState.0&ODS_DISABLED.0)!=0;
             let nav=(NAV_BASE..NAV_BASE+7).contains(&id);
             let chosen=ACTIVE_NAV.with(|x|x.get()==id);
-            let base=if disabled{0xd8dce2}else if nav{if chosen{COLOR_NAVY}else{0xe7edf5}}else{match id{202|205|224|OK=>COLOR_GREEN,STOP|WEB_STOP|241|303=>COLOR_RED,BACK=>0xc4761c,EXIT=>COLOR_GRAY,_=>COLOR_BLUE}};
-            let text_color=if disabled{0x6e7681}else if nav&&!chosen{0x1e2d44}else{0xffffff};
+            let ready_badge=id==202&&disabled&&get_text(d.hwndItem)=="SUPRA ĐÃ SẴN SÀNG";
+            let base=if ready_badge{COLOR_GREEN}else if disabled{0xd8dce2}else if nav{if chosen{COLOR_NAVY}else{0xe7edf5}}else{match id{202|205|224|322|OK=>COLOR_GREEN,STOP|WEB_STOP|241|303=>COLOR_RED,BACK=>0xc4761c,EXIT=>COLOR_GRAY,_=>COLOR_BLUE}};
+            let text_color=if ready_badge{0xffffff}else if disabled{0x6e7681}else if nav&&!chosen{0x1e2d44}else{0xffffff};
             let base=if !disabled&&(d.itemState.0&ODS_SELECTED.0)!=0{COLOR_NAVY}else{base};
             unsafe{
                 let brush=CreateSolidBrush(color(base));FillRect(d.hDC,&d.rcItem,brush);let _=DeleteObject(HGDIOBJ(brush.0));
