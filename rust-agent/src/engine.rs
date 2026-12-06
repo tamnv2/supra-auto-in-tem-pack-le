@@ -54,7 +54,7 @@ impl Views{
         let env=Environment::create(&root.join("webview2-profile"))?;
         let mut s=Self{env,parents,items:[None,None,None],shown:None,root:root.into()};
         let print=s.ensure(Page::Print)?;
-        print.clear_profile(false)?;
+        // Preserve WebView2 site cookies and SSO between normal starts.
         print.navigate(browser::LOGIN)?;
         Ok(s)
     }
