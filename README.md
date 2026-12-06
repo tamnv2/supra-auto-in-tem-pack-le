@@ -1,4 +1,4 @@
-# Hỗ trợ nghiệp vụ hàng chẵn — v2.0.6
+# Hỗ trợ nghiệp vụ hàng chẵn — v2.0.7
 
 **Phát triển hệ thống - tamnv2 Pick Pack 1291**
 
@@ -45,3 +45,8 @@ Giao diện 5 tab; lịch sử ngay trong In tem chẵn, tài khoản và xác t
 - Làm mờ trường tài khoản/xác thực khi đã kích hoạt và có phiên HY1 hợp lệ lưu tại máy; đăng xuất để chỉnh sửa. Giữ các thao tác xác nhận xóa.
 - Rút gọn phần Cài đặt; tiêu đề bảng đậm, giảm vẽ lại control và tránh tải lại bảng khi chỉ chuyển tab. Dữ liệu được cập nhật sau nghiệp vụ, sửa danh sách hoặc đổi ngày lịch sử.
 - Chưa xác minh WMS thật, máy in hoặc benchmark chuyển tab; nghiệm thu thực địa riêng.
+
+## v2.0.7
+- Khắc phục lỗi ô nhập SO vẫn khóa sau khi xác nhận SUPRA SẴN SÀNG. Đồng bộ trạng thái nút/ô nhập độc lập với bố cục tab, giữ tối ưu vẽ lại của v2.0.6.
+- Nếu phiên HY1 đang khởi tạo, hiển thị rõ trạng thái chờ và tự mở ô SO khi hoàn tất; vẫn giữ khóa nghiệp vụ đang chạy, phiên WMS thay đổi và lệnh chưa xác minh.
+- Bổ sung kiểm thử Win32 mở/khóa SO, giữ trạng thái khi đổi tab và khóa an toàn. Kiểm thử WMS/máy in thực tế vẫn riêng.
