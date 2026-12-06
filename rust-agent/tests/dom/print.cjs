@@ -17,7 +17,7 @@ assert.doesNotMatch(script, /\b(?:localStorage|sessionStorage|document\.cookie)\
 assert.match(script,/dialogReason/);
 function fixture({status='Đã lưu trữ hàng sau đóng gói', total='4',
   begin='1', end='4', prints=1, confirmButtons=1, decorative=[],
-  omitStatusCaption=false, duplicateStatusTiles=false,sku='2',units='24'}={}) {
+  omitStatusCaption=false, duplicateStatusTiles=false,sku='2',units='24',orderType='Chẵn',splitType=false,conflictingType=false}={}) {
   const so='SOABC12345';
   let activeTab=false, dialogOpen=false, commandCount=0;
   const css={display:'block',visibility:'visible'};
@@ -55,7 +55,9 @@ function fixture({status='Đã lưu trữ hàng sau đóng gói', total='4',
     ...(!omitStatusCaption?[{textContent:'Trạng thái:',parentElement:statusEl}]:[]),
     ...decorative.map(textContent=>({textContent,parentElement:statusEl})),
     {textContent:status,parentElement:statusEl},
-    {textContent:'Thông tin kiện hàng',parentElement:statusEl}
+    {textContent:'Thông tin kiện hàng',parentElement:statusEl},
+    ...(orderType===null?[]:[{textContent:'Loại đơn hàng xuất:',parentElement:statusEl},{textContent:orderType,parentElement:statusEl}]),
+    ...(conflictingType?[{textContent:'Loại đơn hàng xuất: Lẻ',parentElement:statusEl}]:[])
   ];
   const document={
     body:{innerText:'Tổng số lượng / Tổng SKU: '+units+' (unit) / '+sku+' (sku)'},
@@ -63,7 +65,7 @@ function fixture({status='Đã lưu trữ hàng sau đóng gói', total='4',
     querySelectorAll:q=>{
       if(q==='[role="tab"],.mat-tab-label')return [tab];
       if(q==='mat-grid-list mat-grid-tile')
-        return (duplicateStatusTiles?[status,status]:[status])
+        return [...(duplicateStatusTiles?[status,status]:[status]),...(orderType===null?[]:splitType?['Loại đơn hàng xuất:',orderType]:['Loại đơn hàng xuất: '+orderType])]
           .map(text=>make({innerText:text}));
       if(q==='button.app-table-action-button')return rows;
       if(q==='mat-dialog-container')return dialogOpen?[dialog]:[];
@@ -194,3 +196,16 @@ console.log('Even carton confirmation and dual-operation checks PASS: status, ex
 
 
 {const f=fixture({sku:'1',units:'24',total:'3',begin:'1',end:'3'});assert.equal(f.api.perform('TAB',f.so).ok,true);assert.equal(f.api.perform('OPEN_PRINT',f.so).ok,true);assert.equal(f.api.peek(f.so).fullRange,true);assert.equal(f.api.peek(f.so).total,3);assert.equal(f.api.perform('PRINT_LABEL',f.so).ok,true);assert.equal(f.commands(),1);}
+
+for(const status of ['Đã lấy hàng','Đã lưu trữ hàng sau đóng gói']){
+  for(const orderType of ['Lẻ','Chẵn khác',null]){
+    const f=fixture({status,orderType});
+    assert.equal(f.api.peek(f.so).orderTypeEven,false);
+    assert.equal(f.api.perform('TAB',f.so).ok,false);
+    assert.equal(f.api.perform('OPEN_PRINT',f.so).ok,false);
+    assert.equal(f.api.perform('PRINT_LABEL',f.so).ok,false);
+    assert.equal(f.commands(),0);
+  }
+}
+{const f=fixture({splitType:true});assert.equal(f.api.peek(f.so).orderTypeEven,true);}
+{const f=fixture({conflictingType:true});assert.equal(f.api.peek(f.so).orderTypeEven,false);}
