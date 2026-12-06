@@ -24,3 +24,6 @@ pub mod browser;
 
 #[cfg(windows)]
 pub mod engine;
+
+#[cfg(windows)]
+pub mod printer;

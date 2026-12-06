@@ -138,9 +138,31 @@ impl View{
         if self.signals.failed(){return Err("WebView2 bị lỗi. Kiểm tra WMS trước khi tiếp tục.".into());}
         if !app_url(&self.source()?){return Err("Chưa đăng nhập WMS hoặc sai trang nghiệp vụ.".into());}
         let(tx,rx)=mpsc::channel();let handler=ExecuteScriptCompletedHandler::create(Box::new(move|hr,s|{let _=tx.send(hr.map_err(err).map(|_|s));Ok(())}));
+        let wrapped;
+        let script=if self.active.get(){
+            // Reinstall on the first evaluation of each newly navigated document.
+            wrapped=format!(r#"(function(){{if(!window.__supraWakeV2){{let timer=0;let o=new MutationObserver(()=>{{if(timer)return;timer=setTimeout(()=>{{timer=0;chrome.webview.postMessage('supra_dom_ready_v2')}},90)}});o.observe(document.documentElement,{{subtree:true,childList:true,characterData:true,attributes:true}});window.__supraWakeV2=()=>{{o.disconnect();clearTimeout(timer);delete window.__supraWakeV2}};}}}})();\n{script}"#);
+            wrapped.as_str()
+        }else{script};
         let s=CoTaskMemPWSTR::from(script);unsafe{self.core.ExecuteScript(*s.as_ref().as_pcwstr(),&handler).map_err(err)?;}
         let raw=wait(rx,Duration::from_secs(10))??;
         serde_json::from_str(&raw).map_err(|_|"Không đọc được kết quả WMS.".into())
+    }
+    /// Only used by the printer autocomplete: the pointer is derived from a fresh
+    /// DOM hit test, not persisted or used to locate any business data.
+    pub(crate) fn printer_pointer(&self,x:f64,y:f64)->Result<()>{
+        if !x.is_finite()||!y.is_finite()||x<0.||y<0.||x>20000.||y>20000.||!app_url(&self.source()?){return Err("Điểm chọn máy in không hợp lệ.".into());}
+        for value in [
+            serde_json::json!({"type":"mouseMoved","x":x,"y":y,"button":"none"}),
+            serde_json::json!({"type":"mousePressed","x":x,"y":y,"button":"left","clickCount":1}),
+            serde_json::json!({"type":"mouseReleased","x":x,"y":y,"button":"left","clickCount":1})
+        ]{
+            let (tx,rx)=mpsc::channel();
+            let h=CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move|hr,_|{let _=tx.send(hr.map_err(err));Ok(())}));
+            let method=CoTaskMemPWSTR::from("Input.dispatchMouseEvent");let args=CoTaskMemPWSTR::from(value.to_string().as_str());
+            unsafe{self.core.CallDevToolsProtocolMethod(*method.as_ref().as_pcwstr(),*args.as_ref().as_pcwstr(),&h).map_err(err)?;}
+            wait(rx,Duration::from_secs(5))??;
+        }Ok(())
     }
     pub fn active(&self,on:bool)->Result<()>{
         self.active.set(on);
