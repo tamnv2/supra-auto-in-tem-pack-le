@@ -34,7 +34,7 @@ struct App{
 }
 impl App{
     fn create(root:PathBuf,smoke:bool)->Result<Self>{
-        let hwnd=n::main_window(&format!("{PRODUCT_NAME} | 2.0.3"))?;
+        let hwnd=n::main_window(&format!("{PRODUCT_NAME} | 2.0.4"))?;
         let mut a=Self{hwnd,controls:HashMap::new(),page:WEB,web_visible:true,web_page:Page::Print,root,views:None,ready:None,busy:false,watch:vec![],startup:None,redirects:0,last_redirect:Instant::now()-Duration::from_secs(5),smoke,aux_state:None};
         a.compose()?;a.layout();a.refresh_accounts();a.refresh_watch();a.refresh_history();a.controls_state();Ok(a)
     }
@@ -462,8 +462,8 @@ impl engine::Operator for NativeOperator{
     fn confirm(&mut self,data:&Confirmation)->Decision{
         match confirmation_dialog(self.owner,data){Ok(d)=>d,Err(e)=>{n::warn(self.owner,"Đối chiếu số kiện",&e);Decision::Exit}}
     }
-    fn correction(&mut self,current:&str)->CorrectionDecision{
-        match correction_dialog(self.owner,current){Ok(d)=>d,Err(e)=>{n::warn(self.owner,"Sửa số kiện",&e);CorrectionDecision::Exit}}
+    fn correction(&mut self,current:&str,all_skus:&[engine::Match])->CorrectionDecision{
+        match correction_dialog(self.owner,current,all_skus){Ok(d)=>d,Err(e)=>{n::warn(self.owner,"Sửa số kiện",&e);CorrectionDecision::Exit}}
     }
 }
 impl printer::Operator for NativeOperator{
@@ -506,25 +506,42 @@ fn confirmation_dialog(owner:HWND,data:&Confirmation)->Result<Decision>{
     }else{d.button("SỬA SỐ KIỆN",n::BACK,20,516,460,65)?;d.button("THOÁT",n::EXIT,493,516,467,65)?;}
     Ok(match d.wait(if data.can_print&&data.matches.is_empty(){n::OK}else{n::EXIT},None,None){n::OK if data.can_print=>Decision::Print,n::BACK=>Decision::Correct,_=>Decision::Exit})
 }
-fn correction_dialog(owner:HWND,current:&str)->Result<CorrectionDecision>{
-    let mut d=n::Modal::new(owner,"IN TEM CHẴN · SỬA SỐ KIỆN",940,650)?;
-    d.label("NHẬP SỐ KIỆN CẦN SỬA",930,22,true,true,20,12,892,58)?;
-    d.label(&format!("Số kiện WMS hiện tại: {current}"),931,17,false,true,20,72,892,48)?;
-    d.label("Số kiện đúng sau khi đối chiếu phiếu kiểm",932,16,true,false,24,127,880,39)?;
-    let qty=n::edit(d.hwnd,"",933,33,ES_CENTER as u32|ES_NUMBER as u32,7)?;d.place(qty,58,169,812,85);
-    d.label("LÝ DO SỬA KIỆN (bắt buộc, tối đa 300 ký tự)",934,16,true,false,24,270,884,40)?;
-    let reason=n::edit(d.hwnd,"",935,17,ES_MULTILINE as u32|ES_AUTOVSCROLL as u32|ES_WANTRETURN as u32,300)?;d.place(reason,26,316,880,192);
-    d.button("XÁC NHẬN SỬA",n::OK,24,523,284,65)?;d.button("QUAY LẠI",n::BACK,318,523,284,65)?;d.button("THOÁT",n::EXIT,612,523,294,65)?;
+fn correction_dialog(owner:HWND,current:&str,all_skus:&[engine::Match])->Result<CorrectionDecision>{
+    if all_skus.is_empty(){return Err("Chưa có danh sách SKU đầy đủ của đơn. Quét lại SO trước khi sửa kiện.".into());}
+    let mut d=n::Modal::new(owner,"IN TEM CHẴN · SỬA SỐ KIỆN",990,650)?;
+    d.label("SỬA SỐ KIỆN",930,20,true,true,18,12,944,40)?;
+    d.label(&format!("Số kiện WMS hiện tại: {current}"),931,13,true,false,18,56,460,44)?;
+    d.label("Số kiện đúng",934,13,true,false,500,56,135,44)?;
+    let qty=n::edit(d.hwnd,"",933,22,ES_CENTER as u32|ES_NUMBER as u32,7)?;d.place(qty,640,56,322,44);
+    d.label("TÍCH CHỌN SKU ẢNH HƯỞNG ĐẾN VIỆC SỬA KIỆN",1060,13,true,false,18,112,944,36)?;
+    let grid=n::grid(d.hwnd,937,&[("SKU",175),("Tên sản phẩm",390),("PCB",92),("SL Đặt",125),("Base Unit",130)])?;
+    n::grid_checkboxes(grid);
+    d.place(grid,18,156,944,252);
+    let rows=all_skus.iter().map(|m|vec![m.sku.clone(),m.product_name.clone(),m.pcb.clone(),m.ordered_quantity.clone(),m.base_unit.clone()]).collect::<Vec<_>>();
+    n::grid_rows(grid,&rows);
+    if n::grid_count(grid)!=all_skus.len(){return Err("Không hiển thị được đầy đủ SKU. Dừng sửa kiện để tránh chọn thiếu.".into());}
+    let other=n::checkbox(d.hwnd,"Lý do khác",n::CORRECTION_OTHER)?;d.place(other,18,416,944,34);
+    let reason=n::edit(d.hwnd,"",n::CORRECTION_REASON,11,ES_MULTILINE as u32|ES_AUTOVSCROLL as u32|ES_WANTRETURN as u32,300)?;
+    d.place(reason,18,454,944,64);n::enable(reason,false);n::show(reason,false);
+    d.button("XÁC NHẬN SỬA",n::OK,18,532,302,62)?;d.button("QUAY LẠI",n::BACK,331,532,302,62)?;d.button("THOÁT",n::EXIT,644,532,318,62)?;
     let mut focus=qty;
     loop{
         match d.wait_cancel(n::OK,n::BACK,Some(reason),Some(focus)){
             n::BACK=>return Ok(CorrectionDecision::Back),n::EXIT=>return Ok(CorrectionDecision::Exit),
             _=>{
                 let value=n::get_text(qty).trim().parse::<u32>().ok().filter(|q|(1..=999999).contains(q));
-                let Some(q)=value else{n::warn(d.hwnd,"SỐ KIỆN KHÔNG HỢP LỆ","Số kiện phải là số nguyên dương từ 1 đến 999999.");focus=qty;continue;};
-                let text=n::get_text(reason).split_whitespace().collect::<Vec<_>>().join(" ");
-                if !workflow::correction_valid(q,&text)||text.chars().any(char::is_control){n::warn(d.hwnd,"CHƯA CÓ LÝ DO","Nhập lý do sửa kiện tối thiểu 3 và tối đa 300 ký tự.");focus=reason;continue;}
-                return Ok(CorrectionDecision::Submit(q,text));
+                let Some(q)=value else{n::warn(d.hwnd,"Số kiện không hợp lệ","Số kiện phải là số nguyên dương từ 1 đến 999999.");focus=qty;continue;};
+                let chosen=n::grid_checked(grid);
+                let skus=chosen.into_iter().filter_map(|index|all_skus.get(index).map(|m|m.sku.clone())).collect::<Vec<_>>();
+                let other_text=n::get_text(reason);
+                let use_other=n::checked(other);
+                let selection=workflow::CorrectionReason::new(skus,if use_other{Some(other_text.as_str())}else{None});
+                if !selection.valid(q){
+                    if use_other{n::warn(d.hwnd,"Lý do khác","Nhập lý do từ 3 đến 300 ký tự.");focus=reason;}
+                    else{n::warn(d.hwnd,"Chưa chọn SKU","Tích ít nhất một SKU ảnh hưởng hoặc chọn Lý do khác.");focus=grid;}
+                    continue;
+                }
+                return Ok(CorrectionDecision::Submit(q,selection));
             }
         }
     }
@@ -563,7 +580,11 @@ pub fn run()->Result<()>{
             d.label("CẢNH BÁO SKU",912,14,true,true,12,12,440,38)?;
             let edit=n::edit(d.hwnd,"TEST",933,13,ES_PASSWORD as u32,50)?;d.place(edit,12,56,440,48);
             if !n::edit_is_centered(edit){return Err("UI_SMOKE_EDIT_CENTER".into());}
-            let grid=n::grid(d.hwnd,932,&[("SKU",160),("Tên sản phẩm",260)])?;n::warning_grid(grid);d.place(grid,12,114,440,52);n::grid_rows(grid,&[vec!["SKU-TEST".into(),"Dữ liệu giả lập".into()]]);drop(d);
+            let grid=n::grid(d.hwnd,932,&[("SKU",160),("Tên sản phẩm",260)])?;n::warning_grid(grid);d.place(grid,12,114,440,52);n::grid_rows(grid,&[vec!["SKU-TEST".into(),"Dữ liệu giả lập".into()]]);
+            let check=n::grid(d.hwnd,937,&[("SKU",160),("Tên",220)])?;n::grid_checkboxes(check);d.place(check,12,114,440,52);n::grid_rows(check,&[vec!["A".into(),"A".into()],vec!["B".into(),"B".into()]]);
+            if n::grid_count(check)!=2||!n::grid_checked(check).is_empty(){return Err("UI_SMOKE_CHECKBOX_INITIAL".into());}
+            n::grid_set_checked(check,1,true);if n::grid_checked(check)!=vec![1]{return Err("UI_SMOKE_CHECKBOX_SELECTION".into());}
+            n::info(d.hwnd,"Kiểm tra thông báo","Dữ liệu giả lập");if !n::toast_active(){return Err("UI_SMOKE_TOAST".into());}n::dismiss_toast();drop(d);
             if web_smoke{
                 let env=browser::Environment::create(&app.root.join("synthetic-webview"))?;
                 let mut views=Vec::new();

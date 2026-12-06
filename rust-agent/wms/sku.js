@@ -60,17 +60,19 @@
         if(pg.total>0 && rows.length===0)
           return {ok:false,reason:'SKU_ROWS_LOADING'};
         const tracked=new Set((watched||[]).map(x=>compact(x).toUpperCase()));
-        const matches=[];
+        const matches=[],allSkus=[];
         for(const row of rows) {
           const cells=[...row.querySelectorAll('mat-cell')];
           if(cells.length<cols.length) return {ok:false,reason:'SKU_ROW_INCOMPLETE'};
           const values=idx.map(i=>compact(cells[i].innerText||cells[i].textContent));
           if(!values[0]) return {ok:false,reason:'SKU_CELL_EMPTY'};
-          if(tracked.has(values[0].toUpperCase()))
-            matches.push({sku:values[0],productName:values[1],
-              pcb:values[2],orderedQuantity:values[3],baseUnit:values[4]});
+          if(!/^[A-Z0-9_-]{1,50}$/.test(values[0].toUpperCase())) return {ok:false,reason:'SKU_ROW_INCOMPLETE'};
+          const item={sku:values[0],productName:values[1],
+              pcb:values[2],orderedQuantity:values[3],baseUnit:values[4]};
+          allSkus.push(item);
+          if(tracked.has(values[0].toUpperCase())) matches.push(item);
         }
-        return {ok:true,reason:'OK',matches,rows:rows.length,
+        return {ok:true,reason:'OK',matches,allSkus,rows:rows.length,
           start:pg.start,end:pg.end,total:pg.total,pageSize:pg.pageSize,
           last:pg.total===0 || pg.end>=pg.total};
       };

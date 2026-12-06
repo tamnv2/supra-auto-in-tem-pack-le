@@ -1,4 +1,4 @@
-# Hỗ trợ nghiệp vụ hàng chẵn — v2.0.3
+# Hỗ trợ nghiệp vụ hàng chẵn — v2.0.4
 
 **Phát triển hệ thống - tamnv2 Pick Pack 1291**
 
@@ -26,3 +26,9 @@ Cấu hình chỉ HY1, nhúng tại thời điểm build từ biến bảo mật
 
 ## v2.0.3
 Giao diện 5 tab; lịch sử ngay trong In tem chẵn, tài khoản và xác thực HY1 trong Cài đặt. Bỏ tiêu đề/mô tả SO thừa, footer căn phải, nhãn và ô nhập một dòng căn giữa theo font/DPI. Cảnh báo SKU thống nhất nền, mã SKU đậm chữ trắng trên đỏ. Giữ chức năng xuất Excel, mở thư mục, cơ chế xác nhận và bảo vệ nghiệp vụ. Không thay đổi dữ liệu local, API hoặc cấu hình HY1. CI không thay thế nghiệm thu WMS, máy in và độ khớp giao diện tại máy làm việc.
+
+## v2.0.4
+- Cảnh báo nổi bật mã SKU và tên sản phẩm. Sửa kiện dùng danh sách toàn bộ dòng SKU đã đọc và kiểm tra đủ trang của đúng SO. Người dùng chọn ít nhất một SKU ảnh hưởng hoặc tích Lý do khác và nhập 3–300 ký tự; có thể dùng đồng thời. Không tự chọn SKU, không sửa WMS trước khi xác nhận.
+- Lưu SKU ảnh hưởng riêng, tương thích dữ liệu cũ. Excel bổ sung cột SKU ảnh hưởng và sheet Chi tiết SKU; không làm mất mã khi danh sách dài.
+- Thông báo chỉ OK chuyển thành thông báo góc dưới phải màn hình, 5 giây, không chiếm focus. Hộp xác nhận có quyết định vẫn giữ nguyên; lỗi khởi tạo cửa sổ nghiêm trọng có fallback Windows nếu không tạo được thông báo.
+- Icon Windows native và màu nút theo mục đích: xác nhận/lưu xanh lá, thao tác thường/xuất file xanh dương, sửa màu hổ phách, xóa/dừng đỏ, thoát/quay lại xám. Không bổ sung mạng, telemetry hoặc dữ liệu nhạy cảm.

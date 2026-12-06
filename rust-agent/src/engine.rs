@@ -32,7 +32,7 @@ struct Handover{
 pub struct Match{pub sku:String,pub product_name:String,pub pcb:String,pub ordered_quantity:String,pub base_unit:String}
 #[derive(Default,Deserialize)]
 #[serde(default,rename_all="camelCase")]
-struct SkuPage{ok:bool,reason:String,rows:u32,start:u32,end:u32,total:u32,page_size:u32,last:bool,matches:Vec<Match>}
+struct SkuPage{ok:bool,reason:String,rows:u32,start:u32,end:u32,total:u32,page_size:u32,last:bool,matches:Vec<Match>,all_skus:Vec<Match>}
 #[derive(Default,Deserialize)]
 #[serde(default)]
 struct Action{ok:bool,reason:String}
@@ -96,16 +96,16 @@ impl Views{
     pub fn sleep_all(&self){for v in self.items.iter().flatten(){let _=v.suspend_idle();}}
 }
 pub enum Decision{Print,Correct,Exit}
-pub enum CorrectionDecision{Submit(u32,String),Back,Exit}
-pub struct Confirmation{pub heading:String,pub count:String,pub can_print:bool,pub total_rows:u32,pub matches:Vec<Match>,pub instructions:String}
+pub enum CorrectionDecision{Submit(u32,workflow::CorrectionReason),Back,Exit}
+pub struct Confirmation{pub heading:String,pub count:String,pub can_print:bool,pub total_rows:u32,pub matches:Vec<Match>,pub all_skus:Vec<Match>,pub instructions:String}
 pub trait Operator{
     fn status(&mut self,message:&str);
     fn confirm(&mut self,data:&Confirmation)->Decision;
-    fn correction(&mut self,current:&str)->CorrectionDecision;
+    fn correction(&mut self,current:&str,all_skus:&[Match])->CorrectionDecision;
 }
-pub struct Scan{so:String,watched:Vec<String>,started:Instant,audit:SkuAudit,matches:Vec<Match>,total:u32,finished:bool,failure:Option<String>,next:Instant}
+pub struct Scan{so:String,watched:Vec<String>,started:Instant,audit:SkuAudit,matches:Vec<Match>,all_skus:Vec<Match>,total:u32,finished:bool,failure:Option<String>,next:Instant}
 impl Scan{
-    fn new(so:&str,watched:Vec<String>)->Self{Self{so:so.into(),watched,started:Instant::now(),audit:SkuAudit::default(),matches:vec![],total:0,finished:false,failure:None,next:Instant::now()}}
+    fn new(so:&str,watched:Vec<String>)->Self{Self{so:so.into(),watched,started:Instant::now(),audit:SkuAudit::default(),matches:vec![],all_skus:vec![],total:0,finished:false,failure:None,next:Instant::now()}}
     fn step(&mut self,view:&View,c:&AtomicBool)->Result<()>{
         cancel(c)?;
         if self.finished||self.failure.is_some()||Instant::now()<self.next{return Ok(());}
@@ -126,8 +126,9 @@ impl Scan{
         if p.page_size!=100{let _=view.eval(&format!("window.__supraSkuAuditV1?.page100({})",json!(self.so)));return Ok(());}
         if p.total<1||p.start<1||p.end<p.start{return Ok(());}
         if p.start<=self.total{return Ok(());}
+        if p.all_skus.len()!=p.rows as usize||p.all_skus.iter().any(|m|!workflow::valid_code(&m.sku.to_uppercase(),1)){self.failure=Some("SKU_ROWS_MISMATCH".into());return Ok(());}
         match self.audit.accept(workflow::Page{size:p.page_size,start:p.start,end:p.end,rows:p.rows,total:p.total,last:p.last}){
-            Ok(done)=>{self.total=p.end;self.matches.extend(p.matches);self.finished=done;}
+            Ok(done)=>{self.total=p.end;self.matches.extend(p.matches);self.all_skus.extend(p.all_skus);self.finished=done;}
             Err(_)=>{self.failure=Some("PAGE_ROWS_MISMATCH".into());return Ok(());}
         }
         if !self.finished{
@@ -220,7 +221,7 @@ pub fn run(views:&mut Views,so:&str,generation:u64,c:Arc<AtomicBool>,operator:&m
 }
 fn run_inner(views:&mut Views,so:&str,generation:u64,c:Arc<AtomicBool>,op:&mut impl Operator,marker:&ReviewMarker)->Result<()>{
     let root=views.root.clone();let sessions=Sessions::new(root.clone());let mut store=BusinessStore::new(root.clone());
-    let mut pending:Option<(String,u32,String)>=None;
+    let mut pending:Option<(String,u32,workflow::CorrectionReason)>=None;
     let mut gathered=false;let mut reuse_print=false;
     loop{
         still(views,generation,&c)?;
@@ -255,12 +256,12 @@ fn run_inner(views:&mut Views,so:&str,generation:u64,c:Arc<AtomicBool>,op:&mut i
         let p=wait_print(views,so,generation,&c,Some(&mut scan),"Mở Tùy chọn in nhãn",15,|p|p.dialog_open)?;
         if let Some((before,quantity,reason))=pending.take(){
             if !p.range_valid||p.total!=quantity||p.finish!=quantity||p.begin!=1{return Err("WMS chưa xác nhận số kiện vừa sửa. Hãy kiểm tra lại trên WMS; không tự in tem.".into());}
-            store.append_correction(&Correction{id:uuid::Uuid::new_v4().simple().to_string(),so:so.into(),corrected_at:now(),before_count:before,after_count:quantity,reason}).map_err(|_|"WMS đã sửa kiện nhưng không lưu được lịch sử. Kiểm tra dữ liệu máy trước khi xử lý tiếp.".to_owned())?;
+            store.append_correction(&Correction{id:uuid::Uuid::new_v4().simple().to_string(),so:so.into(),corrected_at:now(),before_count:before,after_count:quantity,reason:reason.summary(),affected_skus:reason.skus}).map_err(|_|"WMS đã sửa kiện nhưng không lưu được lịch sử. Kiểm tra dữ liệu máy trước khi xử lý tiếp.".to_owned())?;
             marker.clear()?;
         }
         op.status("ĐANG KIỂM TRA SKU · Chưa in tem");
         while !scan.finished&&scan.failure.is_none(){still(views,generation,&c)?;scan.step(views.get(Page::Sku)?,&c)?;sleep_pump(60)?;}
-        if !scan.finished||scan.total==0{return Err("Không hoàn tất kiểm tra SKU. Quét lại SO để thử lại; chưa gửi lệnh in.".into());}
+        if !scan.finished||scan.total==0||scan.all_skus.len()!=scan.total as usize{return Err("Không hoàn tất kiểm tra SKU. Quét lại SO để thử lại; chưa gửi lệnh in.".into());}
         let current_watch=store::read_watch(&root).map_err(storage)?;
         let mut current_codes=current_watch.iter().map(|x|x.sku.clone()).collect::<Vec<_>>();
         let mut initial_codes=scan.watched.clone();current_codes.sort();initial_codes.sort();
@@ -275,20 +276,21 @@ fn run_inner(views:&mut Views,so:&str,generation:u64,c:Arc<AtomicBool>,op:&mut i
         let can_print=p.printable();
         let heading=if can_print{"XÁC NHẬN SỐ KIỆN"}else if raw.contains('.')||raw.contains(','){"SỐ KIỆN THẬP PHÂN KHÔNG HỢP LỆ"}else{"SỐ KIỆN / PHẠM VI KHÔNG HỢP LỆ"};
         let instructions=if can_print{"Yêu cầu người lấy hàng đọc số kiện thực tế để đối chiếu.\nIn phiếu kiểm và rà soát lại đúng số kiện.\nĐúng: OK để in tem. Sai: Sửa lại số kiện."}else{"Vui lòng in phiếu kiểm và rà soát lại đúng số kiện để sửa kiện.\nPhần mềm không tự làm tròn hoặc in với số kiện không hợp lệ."};
-        let data=Confirmation{heading:heading.into(),count:count.clone(),can_print,total_rows:scan.total,matches:scan.matches,instructions:instructions.into()};
+        let data=Confirmation{heading:heading.into(),count:count.clone(),can_print,total_rows:scan.total,matches:scan.matches,all_skus:scan.all_skus,instructions:instructions.into()};
         let confirmed_at=if can_print&&workflow::auto_print(p.cartons(),scan.finished,data.matches.len()){
             op.status("1 SKU · 1 KIỆN · Không có SKU cảnh báo · Tự động in tem");Some(now())
         }else{loop{
             still(views,generation,&c)?;
             match op.confirm(&data){
                 Decision::Exit=>{op.status("ĐÃ THOÁT · Không gửi lệnh in");return Ok(());}
-                Decision::Correct=>match op.correction(&count){
+                Decision::Correct=>match op.correction(&count,&data.all_skus){
                     CorrectionDecision::Back=>continue,
                     CorrectionDecision::Exit=>{op.status("ĐÃ THOÁT · Không sửa / in tem");return Ok(());}
                     CorrectionDecision::Submit(q,reason)=>{
-                        if !workflow::correction_valid(q,&reason){return Err("Số kiện hoặc lý do sửa không hợp lệ.".into());}
+                        let available=data.all_skus.iter().map(|m|m.sku.to_uppercase()).collect::<std::collections::HashSet<_>>();
+                        if !reason.valid(q)||reason.skus.iter().any(|s|!available.contains(s)){return Err("Số kiện hoặc SKU/lý do sửa không hợp lệ.".into());}
                         let before=if p.finish_raw.trim().is_empty(){if p.finish>0{p.finish.to_string()}else{"Không đọc được".into()}}else{p.finish_raw.trim().into()};
-                        pending=Some((before,q,reason.trim().into()));
+                        pending=Some((before,q,reason));
                         op.status("ĐANG SỬA KIỆN · Chưa in tem");
                         correct(views,so,q,generation,&c,marker)?;
                         break None;

@@ -71,6 +71,7 @@ function fixture({wrongPath=false,badHeaders=false}={}) {
   const first=api.peek(f.so,targets);
   assert.equal(first.ok,true);assert.equal(first.pageSize,100);
   assert.equal(first.rows,100);assert.equal(first.matches.length,1);
+  assert.equal(first.allSkus.length,100);assert.equal(first.allSkus[0].sku,'10000000');assert.equal(first.allSkus[0].productName,'Sản phẩm 1');
   assert.equal(first.matches[0].sku,'10198413');
   assert.equal(first.matches[0].orderedQuantity,'24');
   assert.equal(first.matches[0].baseUnit,'LOC');
@@ -79,7 +80,8 @@ function fixture({wrongPath=false,badHeaders=false}={}) {
   const second=api.peek(f.so,targets);
   assert.equal(second.ok,true);assert.equal(second.start,101);
   assert.equal(second.end,105);assert.equal(second.last,true);
-  assert.equal(second.matches.length,1);
+  assert.equal(second.matches.length,1);assert.equal(second.allSkus.length,5);assert.equal(second.allSkus[4].sku,'10000104');
+  const withoutWatch=api.peek(f.so,[]);assert.equal(withoutWatch.matches.length,0);assert.equal(withoutWatch.allSkus.length,5);
   assert.equal(second.matches[0].sku,'10245142');
 }
 {
