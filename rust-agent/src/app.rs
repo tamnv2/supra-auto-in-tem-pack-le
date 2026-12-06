@@ -1,18 +1,18 @@
 //! Native application binding. Even operation only. No recorder, logs or online updater.
-use crate::{native as n,browser::{self,Page},engine::{self,Views,Confirmation,Decision,CorrectionDecision,ReviewMarker},printer,store::{self,WatchItem,BusinessStore},session::{Sessions,Slot,Account},gather::Gather,excel,workflow,PRODUCT_NAME,CREDIT};
+use crate::{native as n,browser::{self,Page},engine::{self,Views,Confirmation,Decision,CorrectionDecision,ReviewMarker},printer,store::{self,WatchItem,BusinessStore},session::{Sessions,Slot,Account},gather::{Gather,Profile},excel,workflow,PRODUCT_NAME,CREDIT};
 use chrono::{Local,NaiveDate,SecondsFormat};
-use std::{collections::HashMap,fs,path::{Path,PathBuf},os::windows::fs::OpenOptionsExt,sync::{Arc,atomic::AtomicBool,mpsc},thread,time::{Instant,Duration}};
+use std::{cell::Cell,rc::Rc,collections::HashMap,fs,path::{Path,PathBuf},os::windows::fs::OpenOptionsExt,sync::{Arc,atomic::AtomicBool,mpsc},thread,time::{Instant,Duration}};
 use windows::Win32::{Foundation::{HWND,WPARAM,LPARAM},System::Com::{CoInitializeEx,CoUninitialize,COINIT_APARTMENTTHREADED},UI::{WindowsAndMessaging::*,Input::KeyboardAndMouse::VK_RETURN}};
 use zeroize::Zeroizing;
 type Result<T>=std::result::Result<T,String>;
 fn safe(_:impl std::fmt::Display)->String{"Không đọc hoặc ghi được dữ liệu trên máy. Kiểm tra quyền ghi và dung lượng ổ đĩa.".into()}
 fn now()->String{Local::now().to_rfc3339_opts(SecondsFormat::Millis,false)}
-const EVEN:u16=0;const WEB:u16=1;const INFO:u16=2;const SETTINGS:u16=3;const ACCOUNT:u16=4;const SKU:u16=5;const HISTORY:u16=6;
+const EVEN:u16=0;const WEB:u16=1;const INFO:u16=6;const SETTINGS:u16=2;const ACCOUNT:u16=3;const SKU:u16=4;const HISTORY:u16=5;
 const NAV:u16=100;const FOOTER:u16=190;
 const SO:u16=200;const SHOW:u16=201;const READY:u16=202;const STOP:u16=203;const EXPORT_CORRECTION:u16=204;const REVIEW:u16=205;
 const WEB_HIDE:u16=220;const WEB_PRINT:u16=221;const WEB_CORRECTION:u16=222;const WEB_SKU:u16=223;const WEB_DONE:u16=224;const WEB_STOP:u16=225;
 const WEB_PARENTS:[u16;3]=[230,231,232];
-const AUTOSTART:u16=240;const CLEAR_BROWSER:u16=241;const PRINTER:u16=260;
+const AUTOSTART:u16=240;const CLEAR_BROWSER:u16=241;const IMPORT_PROFILE:u16=260;const PROFILE_STATE:u16=1046;const WEB_BUSY:u16=1047;
 const HY_USER:u16=270;const HY_PASS:u16=271;const HY_SAVE:u16=272;const HY_CLEAR:u16=273;const HY_LOGIN:u16=274;const HY_LOGOUT:u16=275;
 const CLIENT_USER:u16=280;const CLIENT_PASS:u16=281;const CLIENT_SAVE:u16=282;const CLIENT_CLEAR:u16=283;const ACTIVATE:u16=284;
 const SKU_ADD:u16=301;const SKU_EDIT:u16=302;const SKU_DELETE:u16=303;const SKU_GRID:u16=310;const HISTORY_DATE:u16=320;const HISTORY_FOLDER:u16=321;const HISTORY_EXPORT:u16=322;const HISTORY_GRID:u16=323;
@@ -22,18 +22,20 @@ const SETTINGS_TITLE:u16=1020;const SETTINGS_NOTE:u16=1021;
 const HY_TITLE:u16=1030;const HY_USER_L:u16=1031;const HY_PASS_L:u16=1032;const HY_NOTE:u16=1033;const HY_STATE:u16=1034;const HY_SESSION:u16=1035;
 const CLIENT_TITLE:u16=1040;const CLIENT_USER_L:u16=1041;const CLIENT_PASS_L:u16=1042;const CLIENT_NOTE:u16=1043;const CLIENT_STATE:u16=1044;const CLIENT_ACTIVATION:u16=1045;
 const SKU_TITLE:u16=1050;const SKU_STATE:u16=1051;const HISTORY_TITLE:u16=1060;const HISTORY_DATE_L:u16=1061;const HISTORY_STATE:u16=1062;
+#[derive(Clone)]
 struct Widget{h:HWND,page:Option<u16>,pt:i32,bold:bool}
 struct App{
     hwnd:HWND,controls:HashMap<u16,Widget>,page:u16,web_visible:bool,web_page:Page,
     root:PathBuf,profile:PathBuf,views:Option<Views>,ready:Option<u64>,busy:bool,
     watch:Vec<WatchItem>,startup:Option<mpsc::Receiver<Result<()>>>,redirects:u8,last_redirect:Instant,
-    smoke:bool
+    smoke:bool,aux_state:Option<Rc<Cell<(u16,bool,Page)>>>
 }
 impl App{
     fn create(root:PathBuf,smoke:bool)->Result<Self>{
-        let hwnd=n::main_window(&format!("{PRODUCT_NAME} | 2.0.0"))?;
-        let profile=std::env::current_exe().map_err(safe)?.parent().ok_or_else(||"Không xác định thư mục phần mềm.".to_string())?.join("gather-profile.json");
-        let mut a=Self{hwnd,controls:HashMap::new(),page:WEB,web_visible:true,web_page:Page::Print,root,profile,views:None,ready:None,busy:false,watch:vec![],startup:None,redirects:0,last_redirect:Instant::now()-Duration::from_secs(5),smoke};
+        let hwnd=n::main_window(&format!("{PRODUCT_NAME} | 2.0.1"))?;
+        let exe=std::env::current_exe().map_err(safe)?;let dir=exe.parent().ok_or_else(||"Không xác định thư mục phần mềm.".to_string())?;
+        let profile=if smoke{root.join("gather-profile.json")}else{Profile::discover(&root,dir)};
+        let mut a=Self{hwnd,controls:HashMap::new(),page:WEB,web_visible:true,web_page:Page::Print,root,profile,views:None,ready:None,busy:false,watch:vec![],startup:None,redirects:0,last_redirect:Instant::now()-Duration::from_secs(5),smoke,aux_state:None};
         a.compose()?;a.layout();a.refresh_accounts();a.refresh_watch();a.refresh_history();a.controls_state();Ok(a)
     }
     fn insert(&mut self,id:u16,page:Option<u16>,h:HWND,pt:i32,bold:bool){self.controls.insert(id,Widget{h,page,pt,bold});}
@@ -44,7 +46,7 @@ impl App{
     fn b(&mut self,p:Option<u16>,id:u16,text:&str)->Result<()>{let h=n::button(self.hwnd,text,id)?;self.insert(id,p,h,10,true);Ok(())}
     fn e(&mut self,p:u16,id:u16,text:&str,pt:i32,style:u32,max:usize)->Result<()>{let h=n::edit(self.hwnd,text,id,pt,style,max)?;self.insert(id,Some(p),h,pt,pt>16);Ok(())}
     fn compose(&mut self)->Result<()>{
-        for (i,label) in ["IN TEM CHẴN","TRÌNH DUYỆT WMS","THÔNG TIN","CÀI ĐẶT","Tài khoản tập kết","SKU CẦN KIỂM TRA","LỊCH SỬ IN TEM"].iter().enumerate(){self.b(None,NAV+i as u16,label)?;}
+        for (i,label) in ["IN TEM CHẴN","TRÌNH DUYỆT WMS","CÀI ĐẶT","TÀI KHOẢN TẬP KẾT","SKU CẦN KIỂM TRA","LỊCH SỬ IN TEM","THÔNG TIN PHẦN MỀM"].iter().enumerate(){self.b(None,NAV+i as u16,label)?;}
         self.l(None,FOOTER,CREDIT,9,false,true)?;
         self.l(Some(EVEN),TITLE,"IN TEM CHẴN | Nhập SO để mở trực tiếp đơn hàng",18,true,false)?;
         self.l(Some(EVEN),SO_LABEL,"MÃ SO",12,true,false)?;self.e(EVEN,SO,"",23,ES_UPPERCASE as u32,50)?;
@@ -55,17 +57,19 @@ impl App{
         for (id,text) in [(WEB_PRINT,"WMS · KIỆN HÀNG"),(WEB_CORRECTION,"WMS · SỬA KIỆN"),(WEB_SKU,"WMS · THÔNG TIN CHÍNH"),(WEB_HIDE,"ẨN TRÌNH DUYỆT"),(WEB_DONE,"ĐÃ SỬA XONG · KIỂM TRA LẠI SO"),(WEB_STOP,"DỪNG THIẾT LẬP")]{self.b(Some(WEB),id,text)?;}
         for id in WEB_PARENTS{let h=n::browser_parent(self.hwnd,id)?;self.insert(id,Some(WEB),h,10,false);}
         self.l(Some(INFO),INFO_TITLE,"THÔNG TIN VÀ BẢO MẬT PHẦN MỀM",17,true,false)?;
-        let h=n::checkbox(self.hwnd,"Tự chạy khi đăng nhập Windows",AUTOSTART)?;self.insert(AUTOSTART,Some(INFO),h,11,true);
-        self.b(Some(INFO),CLEAR_BROWSER,"XÓA DỮ LIỆU TRÌNH DUYỆT")?;
-        self.l(Some(INFO),INFO_NOTE,"Xóa dữ liệu trình duyệt sẽ đăng xuất WMS và xóa mật khẩu WebView2 đã lưu. Lịch sử in tem, sửa kiện và tài khoản tập kết độc lập được giữ nguyên.",10,false,false)?;
+        let h=n::checkbox(self.hwnd,"Tự chạy khi đăng nhập Windows",AUTOSTART)?;self.insert(AUTOSTART,Some(SETTINGS),h,11,true);
+        self.b(Some(SETTINGS),CLEAR_BROWSER,"XÓA DỮ LIỆU TRÌNH DUYỆT")?;
+        self.l(Some(SETTINGS),INFO_NOTE,"Xóa dữ liệu trình duyệt sẽ đăng xuất WMS và xóa mật khẩu WebView2 đã lưu. Lịch sử in tem, sửa kiện và tài khoản tập kết độc lập được giữ nguyên.",10,false,false)?;
         self.l(Some(INFO),INFO_PURPOSE,"MỤC ĐÍCH SỬ DỤNG\nHỗ trợ nghiệp vụ hàng chẵn, hoàn toàn phi lợi nhuận, không thu phí. Công cụ độc lập, không phải phần mềm chính thức của nhà cung cấp WMS.",11,false,false)?;
         self.l(Some(INFO),INFO_PRIVACY,"BẢO MẬT VÀ QUYỀN RIÊNG TƯ\nKhông ghi hình, không thu thập nhật ký kỹ thuật, không theo dõi người dùng, không tự gửi dữ liệu về người phát triển.",11,false,false)?;
         self.l(Some(INFO),INFO_RECORDS,"DỮ LIỆU NGHIỆP VỤ\nChỉ lưu lịch sử in tem, sửa kiện, danh sách SKU và cài đặt cần thiết tại máy. Xuất Excel do người dùng chủ động thực hiện.",11,false,false)?;
         self.l(Some(INFO),INFO_SESSION,"KẾT NỐI VÀ TÀI KHOẢN\nWebView2 truy cập WMS và API tập kết HY1 cần mạng. Tài khoản do người dùng cung cấp được mã hóa tại máy; không đọc hoặc xuất mật khẩu trình duyệt.",11,false,false)?;
         self.l(Some(INFO),INFO_SUPPORT,&format!("HỖ TRỢ\nKhông tự cập nhật hoặc gọi dịch vụ cloud riêng. Sử dụng trong phạm vi doanh nghiệp cho phép. Nếu có bất kỳ vấn đề gì, xin liên hệ ngay người phát triển để xử lý.\n{CREDIT}"),11,false,false)?;
         self.l(Some(SETTINGS),SETTINGS_TITLE,"CÀI ĐẶT · IN TEM CHẴN",17,true,false)?;
-        self.b(Some(SETTINGS),PRINTER,"THỬ LẠI THIẾT LẬP MÁY IN")?;
-        self.l(Some(SETTINGS),SETTINGS_NOTE,"Chọn và xác minh máy in từ danh sách WMS. Chỉ thực hiện khi không có lượt in hoặc sửa kiện chưa kết thúc. Có thể xác nhận SUPRA SẴN SÀNG thủ công sau khi tự kiểm tra máy in.",11,false,false)?;
+        self.l(Some(SETTINGS),SETTINGS_NOTE,"Thiết lập máy in trực tiếp trên WMS, sau đó xác nhận SUPRA SẴN SÀNG.",11,false,false)?;
+        self.b(Some(ACCOUNT),IMPORT_PROFILE,"NẠP CẤU HÌNH HY1")?;
+        self.l(Some(ACCOUNT),PROFILE_STATE,"",10,false,false)?;
+        self.l(Some(WEB),WEB_BUSY,"ĐANG THỰC HIỆN NGHIỆP VỤ WMS · Chờ hoàn tất hoặc bấm DỪNG IN TEM để thao tác trực tiếp trình duyệt.",14,true,true)?;
         for (id,text,pt,bold) in [(HY_TITLE,"Kho HY1",16,true),(HY_USER_L,"Tên đăng nhập",10,false),(HY_PASS_L,"Mật khẩu",10,false),(HY_NOTE,"Để trống mật khẩu nếu giữ nguyên tài khoản đã lưu.",10,false),(HY_STATE,"Chưa lưu tài khoản.",10,false),(HY_SESSION,"Chưa có phiên tập kết HY1",10,true),(CLIENT_TITLE,"Xác thực tập kết",16,true),(CLIENT_USER_L,"Định danh client được cấp",10,false),(CLIENT_PASS_L,"OAuth client secret",10,false),(CLIENT_NOTE,"Để trống mật khẩu nếu giữ nguyên tài khoản đã lưu.",10,false),(CLIENT_STATE,"Chưa lưu tài khoản.",10,false),(CLIENT_ACTIVATION,"Chưa kích hoạt máy.",10,true)]{self.l(Some(ACCOUNT),id,text,pt,bold,false)?;}
         self.e(ACCOUNT,HY_USER,"",11,0,256)?;self.e(ACCOUNT,HY_PASS,"",11,ES_PASSWORD as u32,512)?;
         self.e(ACCOUNT,CLIENT_USER,"",11,0,256)?;self.e(ACCOUNT,CLIENT_PASS,"",11,ES_PASSWORD as u32,512)?;
@@ -92,8 +96,9 @@ impl App{
             let mut show=c.page.map_or(true,|p|p==self.page);
             if *id==NAV+WEB&&!self.web_visible{show=false;}
             if *id==REVIEW{show=self.page==EVEN&&ReviewMarker::new(&self.root).pending();}
-            if WEB_PARENTS.contains(id){show=self.page==WEB&&*id==WEB_PARENTS[self.web_page as usize];}
-            if *id==WEB_DONE{show=self.page==WEB&&self.web_page==Page::Correction;}
+            if *id==WEB_BUSY{show=self.page==WEB&&self.busy;}
+            if WEB_PARENTS.contains(id){show=self.page==WEB&&!self.busy&&*id==WEB_PARENTS[self.web_page as usize];}
+            if *id==WEB_DONE{show=self.page==WEB&&!self.busy&&self.web_page==Page::Correction;}
             if *id==WEB_STOP{show=self.page==WEB&&self.busy;}
             n::show(c.h,show);n::font(c.h,c.pt,c.bold);
         }
@@ -113,16 +118,16 @@ impl App{
         let web_width=(w-6*gap)/5;
         for (i,id) in [WEB_PRINT,WEB_CORRECTION,WEB_SKU,WEB_HIDE,WEB_STOP].iter().enumerate(){self.rect(*id,gap+i as i32*(web_width+gap),s(55),web_width,s(38));}
         let browser_y=if self.web_page==Page::Correction{s(145)}else{s(100)};
-        self.rect(WEB_DONE,gap,s(100),w-2*gap,s(40));
+        self.rect(WEB_DONE,gap,s(100),w-2*gap,s(40));self.rect(WEB_BUSY,pad,s(170),body,s(130));
         for id in WEB_PARENTS{self.rect(id,0,browser_y,w,(bottom-browser_y).max(1));}
         self.rect(INFO_TITLE,pad,top,body,s(48));
         self.rect(AUTOSTART,pad,s(125),body/2-gap,s(42));self.rect(CLEAR_BROWSER,pad+body/2,s(125),body/2,s(42));
         self.rect(INFO_NOTE,pad,s(174),body,s(57));
-        let half=(body-gap)/2;let row=((bottom-s(241))/3).max(s(92));
+        let half=(body-gap)/2;let row=((bottom-s(125))/3).max(s(92));
         for (i,id) in [INFO_PURPOSE,INFO_PRIVACY,INFO_RECORDS,INFO_SESSION,INFO_SUPPORT].iter().enumerate(){
-            self.rect(*id,pad+(i%2) as i32*(half+gap),s(241)+(i/2) as i32*row,if *id==INFO_SUPPORT{body}else{half},row-gap);
+            self.rect(*id,pad+(i%2) as i32*(half+gap),s(125)+(i/2) as i32*row,if *id==INFO_SUPPORT{body}else{half},row-gap);
         }
-        self.rect(SETTINGS_TITLE,pad,top,body,s(55));self.rect(PRINTER,pad,s(143),body/2,s(58));self.rect(SETTINGS_NOTE,pad,s(224),body,s(120));
+        self.rect(SETTINGS_TITLE,pad,top,body,s(55));self.rect(SETTINGS_NOTE,pad,s(250),body,s(80));
         for (right,title,user_l,user,pass_l,pass,note,state,extra) in [
             (false,HY_TITLE,HY_USER_L,HY_USER,HY_PASS_L,HY_PASS,HY_NOTE,HY_STATE,HY_SESSION),
             (true,CLIENT_TITLE,CLIENT_USER_L,CLIENT_USER,CLIENT_PASS_L,CLIENT_PASS,CLIENT_NOTE,CLIENT_STATE,CLIENT_ACTIVATION)]{
@@ -133,8 +138,9 @@ impl App{
             let buttons=if right{[CLIENT_SAVE,CLIENT_CLEAR]}else{[HY_SAVE,HY_CLEAR]};let ww=s(172).min((col-gap)/2);
             self.rect(buttons[0],x,s(405),ww,s(41));self.rect(buttons[1],x+ww+gap,s(405),ww,s(41));
             if right{self.rect(ACTIVATE,x,s(457),ww,s(41));}else{self.rect(HY_LOGIN,x,s(457),ww,s(41));self.rect(HY_LOGOUT,x+ww+gap,s(457),ww,s(41));}
-            self.rect(state,x,s(511),col,s(48));
+            self.rect(state,x,s(503),col,s(30));
         }
+        self.rect(IMPORT_PROFILE,pad+body/2+gap,s(537),s(190),s(36));self.rect(PROFILE_STATE,pad,s(540),body/2-gap,s(44));
         self.rect(SKU_TITLE,pad,top,body-s(370),s(52));
         let sw=s(118);
         for (i,id) in [SKU_ADD,SKU_EDIT,SKU_DELETE].iter().enumerate(){self.rect(*id,w-pad-3*sw-2*gap+i as i32*(sw+gap),s(73),sw,s(43));}
@@ -150,8 +156,8 @@ impl App{
     fn controls_state(&self){
         let review=ReviewMarker::new(&self.root).pending();
         for (id,c) in &self.controls{
-            if (NAV..NAV+7).contains(id)||matches!(*id,SHOW|READY|EXPORT_CORRECTION|REVIEW|WEB_HIDE|WEB_PRINT|WEB_CORRECTION|WEB_SKU|WEB_DONE|AUTOSTART|CLEAR_BROWSER|PRINTER|HY_SAVE|HY_CLEAR|HY_LOGIN|HY_LOGOUT|CLIENT_SAVE|CLIENT_CLEAR|ACTIVATE|SKU_ADD|SKU_EDIT|SKU_DELETE|HISTORY_FOLDER|HISTORY_EXPORT|HISTORY_DATE|HY_USER|HY_PASS|CLIENT_USER|CLIENT_PASS){
-                n::enable(c.h,!self.busy&&(*id!=HISTORY_EXPORT||n::get_text(self.h(HISTORY_STATE)).is_empty()));
+            if (NAV..NAV+7).contains(id)||matches!(*id,SHOW|READY|EXPORT_CORRECTION|REVIEW|WEB_HIDE|WEB_PRINT|WEB_CORRECTION|WEB_SKU|WEB_DONE|AUTOSTART|CLEAR_BROWSER|IMPORT_PROFILE|HY_SAVE|HY_CLEAR|HY_LOGIN|HY_LOGOUT|CLIENT_SAVE|CLIENT_CLEAR|ACTIVATE|SKU_ADD|SKU_EDIT|SKU_DELETE|HISTORY_FOLDER|HISTORY_EXPORT|HISTORY_DATE|HY_USER|HY_PASS|CLIENT_USER|CLIENT_PASS){
+                n::enable(c.h,*id!=HISTORY_EXPORT||n::get_text(self.h(HISTORY_STATE)).is_empty());
             }
         }
         let ready=self.ready.is_some()&&self.views.as_ref().is_some_and(|v|!v.failed()&&Some(v.generation())==self.ready);
@@ -159,13 +165,37 @@ impl App{
         n::enable(self.h(READY),!ready&&!review&&!self.busy&&self.views.is_some());
         n::set_text(self.h(READY),if ready{"SUPRA ĐÃ SẴN SÀNG"}else{"SUPRA SẴN SÀNG"});
         n::set_text(self.h(SHOW),if self.web_visible{"ẨN TRÌNH DUYỆT"}else{"HIỆN TRÌNH DUYỆT"});
-        n::enable(self.h(REVIEW),review&&!self.busy);
+        n::enable(self.h(REVIEW),review);
         n::enable(self.h(STOP),true);n::enable(self.h(WEB_STOP),self.busy);
-        if self.startup.is_some(){for id in [HY_SAVE,HY_CLEAR,HY_LOGIN,HY_LOGOUT,CLIENT_SAVE,CLIENT_CLEAR,ACTIVATE]{n::enable(self.h(id),false);}}
+        if self.startup.is_some(){for id in [HY_SAVE,HY_CLEAR,HY_LOGIN,HY_LOGOUT,CLIENT_SAVE,CLIENT_CLEAR,ACTIVATE,IMPORT_PROFILE]{n::enable(self.h(id),false);}}
         self.layout();
     }
     fn set_busy(&mut self,on:bool,c:Option<Arc<AtomicBool>>){
-        self.busy=on;n::busy(on,c);if !on{n::discard_commands();}self.controls_state();
+        self.busy=on;n::busy(on,c);
+        if on{
+            let state=Rc::new(Cell::new((self.page,self.web_visible,self.web_page)));self.aux_state=Some(state.clone());
+            let mut aux=Self{hwnd:self.hwnd,controls:self.controls.clone(),page:self.page,web_visible:self.web_visible,web_page:self.web_page,root:self.root.clone(),profile:self.profile.clone(),views:None,ready:None,busy:true,watch:self.watch.clone(),startup:None,redirects:0,last_redirect:Instant::now(),smoke:self.smoke,aux_state:None};
+            n::auxiliary(Some(Box::new(move|id|{
+                let result=aux.aux_command(id);
+                state.set((aux.page,aux.web_visible,aux.web_page));
+                if let Err(e)=result{n::toast(aux.hwnd,&e);}
+            })));
+        }else{
+            n::auxiliary(None);
+            if let Some(state)=self.aux_state.take(){let (p,w,b)=state.get();self.page=p;self.web_visible=w;self.web_page=b;}
+            n::discard_commands();
+            if let Some(v)=self.views.as_mut(){let _=v.show(if self.page==WEB{Some(self.web_page)}else{None});}
+            if self.page==SKU{self.refresh_watch();}if self.page==HISTORY{self.refresh_history();}
+        }
+        self.controls_state();
+    }
+    fn aux_command(&mut self,id:u16)->Result<()>{
+        if (NAV..NAV+7).contains(&id){self.page=id-NAV;if self.page==WEB{self.web_visible=true;}if self.page==HISTORY{self.refresh_history();}if self.page==SKU{self.refresh_watch();}self.layout();return Ok(());}
+        match id{
+            SHOW|WEB_HIDE=>{self.web_visible=!self.web_visible;self.page=if self.web_visible{WEB}else{EVEN};self.layout();Ok(())},
+            SKU_ADD|SKU_EDIT|SKU_DELETE|HISTORY_DATE|HISTORY_FOLDER|HISTORY_EXPORT|EXPORT_CORRECTION|AUTOSTART=>self.command(id),
+            _=>{n::toast(self.hwnd,"Nghiệp vụ đang chạy. Thao tác này dùng chung WMS hoặc phiên HY1; hãy thực hiện sau khi hoàn tất.");Ok(())}
+        }
     }
     fn activate_tab(&mut self,page:u16)->Result<()>{
         if page==WEB{self.web_visible=true;}
@@ -236,21 +266,7 @@ impl App{
         if !v.authenticated()||v.failed(){return Err("Chưa đăng nhập WMS. Hãy kiểm tra trình duyệt trước.".into());}
         if !n::ask(self.hwnd,"SUPRA SẴN SÀNG · Xác nhận thủ công","Xác nhận anh đã đăng nhập WMS và tự kiểm tra/thiết lập máy in phù hợp.\n\nBỏ qua bước phần mềm tự chọn máy in để mở ô nhập SO. Lệnh in sẽ chỉ được gửi sau khi WMS vượt qua kiểm tra trạng thái đơn, phạm vi kiện và nút in.\n\nPhần mềm không xác nhận máy in vật lý đã hoạt động. Tiếp tục?"){return Ok(());}
         self.ready=Some(v.generation());unsafe{let _=KillTimer(Some(self.hwnd),1);}
-        self.status("SUPRA SẴN SÀNG · Đã xác nhận thủ công · Nhập SO và Enter");self.hide_browser()?;n::focus(self.h(SO));Ok(())
-    }
-    fn select_printer(&mut self)->Result<()>{
-        if ReviewMarker::new(&self.root).pending(){return Err("Chưa kiểm tra thao tác WMS trước đó.".into());}
-        if self.views.is_none(){self.start_browser()?;}
-        self.ready=None;self.reveal()?;
-        let c=Arc::new(AtomicBool::new(false));self.set_busy(true,Some(c.clone()));
-        let mut views=self.views.take().ok_or_else(||"WMS chưa sẵn sàng.".to_string())?;
-        let mut ui=NativeOperator{owner:self.hwnd,status:self.h(STATE),detail:self.h(DETAIL)};
-        let result=views.printer_view().and_then(|v|printer::select(v,&c,&mut ui));
-        let generation=views.generation();self.views=Some(views);self.set_busy(false,None);
-        match result{
-            Ok(printer)=>{self.ready=Some(generation);self.status(&format!("SẴN SÀNG · Máy in {printer} · Nhập SO và nhấn Enter"));unsafe{let _=KillTimer(Some(self.hwnd),1);}self.hide_browser()?;Ok(())}
-            Err(e)=>{self.status("Không thể xác minh máy in. Ô SO giữ khóa.");Err(e)}
-        }
+        self.status("SUPRA SẴN SÀNG · Đã xác nhận thủ công · Nhập SO và Enter");self.web_visible=true;self.activate_tab(EVEN)?;n::focus(self.h(SO));Ok(())
     }
     fn print(&mut self)->Result<()>{
         if self.busy||self.startup.is_some(){return Ok(());}
@@ -260,13 +276,15 @@ impl App{
         let c=Arc::new(AtomicBool::new(false));self.set_busy(true,Some(c.clone()));
         let mut views=self.views.take().ok_or_else(||"Web WMS chưa sẵn sàng.".to_string())?;
         let mut ui=NativeOperator{owner:self.hwnd,status:self.h(STATE),detail:self.h(DETAIL)};
-        let result=engine::run(&mut views,&so,generation,c,&mut ui,&self.profile);
+        let result=engine::run(&mut views,&so,generation,c.clone(),&mut ui,&self.profile);
+        let stopped=c.load(std::sync::atomic::Ordering::Acquire);
         self.views=Some(views);self.set_busy(false,None);
         if result.is_ok(){n::set_text(self.h(SO),"");}
         else if let Err(e)=&result{self.status(&format!("CẢNH BÁO · {e}"));}
+        if stopped{self.status(if ReviewMarker::new(&self.root).pending(){"ĐÃ DỪNG · Kiểm tra WMS trước khi mở khóa"}else{"ĐÃ DỪNG · Chưa gửi thêm lệnh in"});}
         self.check_generation();self.controls_state();
         if self.page==EVEN&&!ReviewMarker::new(&self.root).pending(){n::focus(self.h(SO));}
-        result
+        if stopped{Ok(())}else{result}
     }
     fn review(&mut self)->Result<()>{
         if n::ask(self.hwnd,"Xác nhận kiểm tra WMS","Anh đã kiểm tra trực tiếp trên WMS rằng lệnh in hoặc sửa kiện trước đó không còn đang xử lý và sẽ không tự in lại SO cũ?\n\nChỉ mở khóa để nhập SO mới, không gửi lại lệnh in."){
@@ -280,7 +298,13 @@ impl App{
         self.set_busy(false,None);result?;self.reveal()?;self.redirects=0;unsafe{SetTimer(Some(self.hwnd),1,1100,None);}
         n::info(self.hwnd,"Đã xóa dữ liệu trình duyệt","Đã xóa dữ liệu duyệt web của ứng dụng. Hãy đăng nhập WMS để thiết lập lại.");Ok(())
     }
+    fn import_profile(&mut self)->Result<()>{
+        if self.startup.is_some(){return Err("Đang kiểm tra phiên HY1; vui lòng thử lại sau khi hoàn tất.".into());}
+        let Some(source)=n::open_profile(self.hwnd)else{return Ok(());};
+        Profile::install(&source,&self.profile).map_err(|e|e.to_string())?;self.refresh_accounts();n::info(self.hwnd,"Cấu hình HY1","Đã nạp cấu hình hợp lệ và lưu riêng trên máy. Bấm Đăng nhập / Kiểm tra.");Ok(())
+    }
     fn refresh_accounts(&self){
+        n::set_text(self.h(PROFILE_STATE),if Profile::load(&self.profile).is_ok(){"Cấu hình HY1: Đã cài đặt"}else{"Thiếu cấu hình HY1 · Bấm NẠP CẤU HÌNH HY1"});
         let s=Sessions::new(self.root.clone());
         for (slot,user,pass,state) in [(Slot::Hy1,HY_USER,HY_PASS,HY_STATE),(Slot::Client,CLIENT_USER,CLIENT_PASS,CLIENT_STATE)]{
             n::set_text(self.h(pass),"");
@@ -370,24 +394,24 @@ impl App{
     fn export_history(&mut self)->Result<()>{
         let day=n::get_date(self.h(HISTORY_DATE))?;
         let Some(path)=n::save_file(self.hwnd,"Xuất lịch sử in tem",&format!("SUPRA_Lich_Su_In_Tem_{}.xlsx",day.format("%Y%m%d")))else{return Ok(());};
-        let root=self.root.clone();self.set_busy(true,None);
+        let root=self.root.clone();let outer=self.busy;if !outer{self.set_busy(true,None);}
         let result=worker(move||excel::print_day(&BusinessStore::new(root),&path,day).map_err(safe));
-        self.set_busy(false,None);result?;n::info(self.hwnd,"Lịch sử in tem","Đã xuất lịch sử in tem.");Ok(())
+        if !outer{self.set_busy(false,None);}result?;n::info(self.hwnd,"Lịch sử in tem","Đã xuất lịch sử in tem.");Ok(())
     }
     fn export_correction(&mut self)->Result<()>{
         let store=BusinessStore::new(self.root.clone());
         if store.corrections(None,None).map_err(safe)?.is_empty(){n::info(self.hwnd,"Chưa có dữ liệu","Chưa có lịch sử sửa kiện được xác minh trên phiên bản hỗ trợ ghi nhận.");return Ok(());}
         let Some((from,to))=filter_dates(self.hwnd)?else{return Ok(());};
         let Some(path)=n::save_file(self.hwnd,"Xuất báo cáo sửa kiện",&format!("SUPRA_Bao_Cao_Sua_Kien_{}.xlsx",Local::now().format("%Y%m%d_%H%M%S")))else{return Ok(());};
-        self.set_busy(true,None);
+        let outer=self.busy;if !outer{self.set_busy(true,None);}
         let result=worker(move||excel::corrections(&store,&path,from,to).map_err(safe));
-        self.set_busy(false,None);let rows=result?;n::info(self.hwnd,"Xuất báo cáo sửa kiện",&format!("Đã xuất {rows} lượt sửa kiện ra Excel."));Ok(())
+        if !outer{self.set_busy(false,None);}let rows=result?;n::info(self.hwnd,"Xuất báo cáo sửa kiện",&format!("Đã xuất {rows} lượt sửa kiện ra Excel."));Ok(())
     }
     fn command(&mut self,id:u16)->Result<()>{
         if (NAV..NAV+7).contains(&id){return self.activate_tab(id-NAV);}
         match id{
-            SO=>self.print(),SHOW=>if self.web_visible{self.hide_browser()}else{self.reveal()},READY=>self.manual_ready(),STOP=>{self.status("Không có lượt in tem tự động đang chạy.");Ok(())},
-            REVIEW=>self.review(),EXPORT_CORRECTION=>self.export_correction(),PRINTER=>self.select_printer(),
+            SO=>self.print(),SHOW=>if self.web_visible{self.hide_browser()}else{self.reveal()},READY=>self.manual_ready(),STOP=>{n::toast(self.hwnd,"Không có lượt in tem tự động đang chạy.");Ok(())},
+            REVIEW=>self.review(),EXPORT_CORRECTION=>self.export_correction(),IMPORT_PROFILE=>self.import_profile(),
             WEB_HIDE=>self.hide_browser(),
             WEB_PRINT|WEB_CORRECTION|WEB_SKU=>{
                 self.web_page=match id{WEB_PRINT=>Page::Print,WEB_CORRECTION=>Page::Correction,_=>Page::Sku};
@@ -454,9 +478,9 @@ impl printer::Operator for NativeOperator{
 }
 fn confirmation_dialog(owner:HWND,data:&Confirmation)->Result<Decision>{
     let mut d=n::Modal::new(owner,"IN TEM CHẴN · ĐỐI CHIẾU SỐ KIỆN",990,630)?;
-    d.label(&data.heading,930,22,true,true,18,16,944,65)?;
-    d.label(&data.count,if data.can_print{910}else{911},49,true,true,18,86,944,112)?;
-    let warning=if data.matches.is_empty(){"KHÔNG CÓ SKU CẦN CẢNH BÁO".into()}else{format!("CÓ SKU CẦN KIỂM TRA ({}) · Kiểm tra hàng trước khi in tem",data.matches.len())};
+    d.label(&data.heading,if !data.can_print||!data.matches.is_empty(){915}else{913},22,true,true,18,16,944,65)?;
+    d.label(&data.count,if data.can_print&&data.matches.is_empty(){910}else{911},49,true,true,18,86,944,112)?;
+    let warning=if data.matches.is_empty(){"KHÔNG CÓ SKU CẦN CẢNH BÁO".into()}else{format!("CẢNH BÁO · {} SKU CẦN KIỂM TRA · BẮT BUỘC ĐỐI CHIẾU HÀNG",data.matches.len())};
     d.label(&warning,if data.matches.is_empty(){913}else{912},14,true,true,18,205,944,40)?;
     if data.matches.is_empty(){
         d.label(&format!("Đã đối chiếu {} dòng SKU. Kiểm tra số kiện thực tế trước khi in.\n\n{}",data.total_rows,data.instructions),931,12,false,true,22,257,935,190)?;
@@ -464,12 +488,12 @@ fn confirmation_dialog(owner:HWND,data:&Confirmation)->Result<Decision>{
         let grid=n::grid(d.hwnd,932,&[("SKU",180),("Tên sản phẩm",350),("PCB",90),("SL Đặt",145),("Base Unit",150)])?;
         d.place(grid,20,247,940,185);
         let rows=data.matches.iter().map(|m|vec![m.sku.clone(),m.product_name.clone(),m.pcb.clone(),m.ordered_quantity.clone(),m.base_unit.clone()]).collect::<Vec<_>>();
-        n::grid_rows(grid,&rows);d.label(&data.instructions,931,10,false,true,20,440,940,60)?;
+        n::grid_rows(grid,&rows);n::warning_grid(grid);d.label(&data.instructions,931,10,false,true,20,440,940,60)?;
     }
     if data.can_print{
         d.button("OK · IN TEM",n::OK,20,516,302,65)?;d.button("SỬA SỐ KIỆN",n::BACK,335,516,302,65)?;d.button("THOÁT",n::EXIT,650,516,310,65)?;
     }else{d.button("SỬA SỐ KIỆN",n::BACK,20,516,460,65)?;d.button("THOÁT",n::EXIT,493,516,467,65)?;}
-    Ok(match d.wait(if data.can_print{n::OK}else{n::BACK},None,None){n::OK if data.can_print=>Decision::Print,n::BACK=>Decision::Correct,_=>Decision::Exit})
+    Ok(match d.wait(if data.can_print&&data.matches.is_empty(){n::OK}else{n::EXIT},None,None){n::OK if data.can_print=>Decision::Print,n::BACK=>Decision::Correct,_=>Decision::Exit})
 }
 fn correction_dialog(owner:HWND,current:&str)->Result<CorrectionDecision>{
     let mut d=n::Modal::new(owner,"IN TEM CHẴN · SỬA SỐ KIỆN",940,650)?;
