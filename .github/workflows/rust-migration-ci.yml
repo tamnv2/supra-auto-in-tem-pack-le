@@ -1,0 +1,26 @@
+name: Rust migration core checks (not a release)
+on:
+  push:
+    branches: ['rust/v2.0.0-even-only']
+    paths: ['rust-agent/**', '.github/workflows/rust-migration-ci.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: rust-agent
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable test --all-targets
+      - run: cargo +stable build --release
+      - shell: pwsh
+        run: |
+          Get-ChildItem wms/*.js | ForEach-Object {
+            node --check $_.FullName
+            if ($LASTEXITCODE -ne 0) { throw 'JS_SYNTAX_FAILED' }
+          }
