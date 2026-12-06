@@ -14,6 +14,7 @@ pub const NAV_BASE:u16=100;pub const STOP:u16=203;pub const WEB_STOP:u16=225;
 pub const OK:u16=900;pub const BACK:u16=901;pub const EXIT:u16=902;pub const MODAL_LIST:u16=905;
 pub const SO:u16=200;pub const SKU_GRID:u16=310;pub const HISTORY_DATE:u16=320;
 const TRAY_MESSAGE:u32=WM_APP+20;
+const RESTORE_MESSAGE:u32=WM_APP+21;
 const TRAY_OPEN:u16=740;const TRAY_EXIT:u16=741;const TRAY_FALLBACK_EXIT:usize=0x1fe0;
 pub const CORRECTION_OTHER:u16=936;pub const CORRECTION_REASON:u16=935;
 pub const COLOR_NAVY:u32=0x1a2b45;pub const COLOR_BG:u32=0xf7f9fc;pub const COLOR_BLUE:u32=0x1e66af;
@@ -145,6 +146,17 @@ pub fn tray_install(hwnd:HWND)->bool{
 pub fn tray_remove(hwnd:HWND){
     if TRAY_ACTIVE.with(|v|v.replace(false)){let data=tray_data(hwnd);unsafe{let _=Shell_NotifyIconW(NIM_DELETE,&data);}}
 }
+pub fn restore_running()->bool{
+    let class=wide(MAIN_CLASS);
+    unsafe{
+        if let Ok(hwnd)=FindWindowW(PCWSTR(class.as_ptr()),PCWSTR::null()){
+            let mut pid=0u32;
+            GetWindowThreadProcessId(hwnd,Some(&mut pid));
+            if pid!=0{let _=AllowSetForegroundWindow(pid);}
+            return PostMessageW(Some(hwnd),RESTORE_MESSAGE,WPARAM(0),LPARAM(0)).is_ok();
+        }
+    }false
+}
 pub fn tray_restore(hwnd:HWND){
     unsafe{
         let _=ShowWindow(hwnd,if IsIconic(hwnd).as_bool(){SW_RESTORE}else{SW_SHOW});
@@ -210,11 +222,16 @@ pub fn edit_is_centered(hwnd:HWND)->bool{
     (a.top+a.bottom-b.top-b.bottom).abs()<=2&&b.top>=a.top&&b.bottom<=a.bottom
 }
 pub fn visible(hwnd:HWND)->bool{unsafe{IsWindowVisible(hwnd).as_bool()}}
-pub fn show(hwnd:HWND,on:bool){unsafe{if let Some(frame)=edit_frame(hwnd){let _=ShowWindow(frame,if on{SW_SHOW}else{SW_HIDE});}let _=ShowWindow(hwnd,if on{SW_SHOW}else{SW_HIDE});}}
-pub fn enable(hwnd:HWND,on:bool){unsafe{if let Some(frame)=edit_frame(hwnd){let _=EnableWindow(frame,on);invalidate(frame);}let _=EnableWindow(hwnd,on);}}
+pub fn show(hwnd:HWND,on:bool){
+    unsafe{
+        let apply=|h:HWND|{if (GetWindowLongW(h,GWL_STYLE) as u32&WS_VISIBLE.0!=0)!=on{let _=ShowWindow(h,if on{SW_SHOW}else{SW_HIDE});}};
+        if let Some(frame)=edit_frame(hwnd){apply(frame);}apply(hwnd);
+    }
+}
+pub fn enable(hwnd:HWND,on:bool){unsafe{if let Some(frame)=edit_frame(hwnd){if IsWindowEnabled(frame).as_bool()!=on{let _=EnableWindow(frame,on);invalidate(frame);}}if IsWindowEnabled(hwnd).as_bool()!=on{let _=EnableWindow(hwnd,on);}}}
 pub fn focus(hwnd:HWND){unsafe{let _=SetFocus(Some(hwnd));}}
 pub fn invalidate(hwnd:HWND){unsafe{let _=InvalidateRect(Some(hwnd),None,true);}}
-pub fn set_text(hwnd:HWND,text:&str){let w=wide(text);unsafe{let _=SetWindowTextW(hwnd,PCWSTR(w.as_ptr()));}invalidate(hwnd);}
+pub fn set_text(hwnd:HWND,text:&str){if get_text(hwnd)==text{return;}let w=wide(text);unsafe{let _=SetWindowTextW(hwnd,PCWSTR(w.as_ptr()));}invalidate(hwnd);}
 pub fn document_start(hwnd:HWND){send(hwnd,EM_SETSEL,0,0);send(hwnd,EM_SCROLLCARET,0,0);}
 pub fn get_text(hwnd:HWND)->String{unsafe{let n=GetWindowTextLengthW(hwnd).max(0) as usize;let mut w=vec![0;n+1];let got=GetWindowTextW(hwnd,&mut w).max(0) as usize;String::from_utf16_lossy(&w[..got])}}
 pub fn send(hwnd:HWND,msg:u32,w:usize,l:isize)->isize{unsafe{SendMessageW(hwnd,msg,Some(WPARAM(w)),Some(LPARAM(l))).0}}
@@ -229,7 +246,7 @@ fn font_face(dpi:u32,pt:i32,bold:bool,icon:bool)->HFONT{
         })
     })
 }
-pub fn font(hwnd:HWND,pt:i32,bold:bool){let f=font_handle(unsafe{GetDpiForWindow(hwnd)}.max(96),pt,bold);send(hwnd,WM_SETFONT,f.0 as usize,1);}
+pub fn font(hwnd:HWND,pt:i32,bold:bool){let f=font_handle(unsafe{GetDpiForWindow(hwnd)}.max(96),pt,bold);if send(hwnd,WM_GETFONT,0,0)!=f.0 as isize{send(hwnd,WM_SETFONT,f.0 as usize,1);}}
 pub fn child(parent:HWND,class:&str,text:&str,id:u16,style:WINDOW_STYLE,ex:WINDOW_EX_STYLE,pt:i32,bold:bool)->Result<HWND>{
     let c=wide(class);let t=wide(text);
     let hwnd=unsafe{CreateWindowExW(ex,PCWSTR(c.as_ptr()),PCWSTR(t.as_ptr()),WS_CHILD|style,0,0,1,1,Some(parent),Some(HMENU(id as usize as *mut c_void)),Some(instance()?),None).map_err(failure)?};
@@ -275,7 +292,7 @@ pub fn get_date(h:HWND)->Result<NaiveDate>{
 pub fn set_date(h:HWND,d:NaiveDate){let t=SYSTEMTIME{wYear:d.year() as u16,wMonth:d.month() as u16,wDay:d.day() as u16,..Default::default()};send(h,DTM_SETSYSTEMTIME,GDT_VALID.0 as usize,&t as *const _ as isize);}
 pub fn grid(parent:HWND,id:u16,headers:&[(&str,i32)])->Result<HWND>{
     let h=child(parent,"SysListView32","",id,WS_TABSTOP|WS_HSCROLL|WS_VSCROLL|WINDOW_STYLE(LVS_REPORT as u32|LVS_SINGLESEL as u32|LVS_SHOWSELALWAYS as u32),WS_EX_CLIENTEDGE,10,false)?;
-    send(h,LVM_SETEXTENDEDLISTVIEWSTYLE,0,(LVS_EX_FULLROWSELECT|LVS_EX_GRIDLINES) as isize);
+    send(h,LVM_SETEXTENDEDLISTVIEWSTYLE,0,(LVS_EX_FULLROWSELECT|LVS_EX_GRIDLINES|LVS_EX_DOUBLEBUFFER) as isize);
     for (i,(name,width)) in headers.iter().enumerate(){
         let mut s=wide(name);
         let c=LVCOLUMNW{mask:LVCF_TEXT|LVCF_WIDTH,cx:scale(parent,*width),pszText:PWSTR(s.as_mut_ptr()),..Default::default()};
@@ -283,7 +300,7 @@ pub fn grid(parent:HWND,id:u16,headers:&[(&str,i32)])->Result<HWND>{
     }grid_header_font(h);Ok(h)
 }
 pub fn grid_header_font(h:HWND){let header=HWND(send(h,LVM_GETHEADER,0,0) as *mut c_void);if !header.0.is_null(){font(header,11,true);}}
-pub fn grid_widths(h:HWND,widths:&[i32]){for (i,w) in widths.iter().enumerate(){send(h,LVM_SETCOLUMNWIDTH,i,(*w).max(24) as isize);}}
+pub fn grid_widths(h:HWND,widths:&[i32]){for (i,w) in widths.iter().enumerate(){let width=(*w).max(24) as isize;if send(h,LVM_GETCOLUMNWIDTH,i,0)!=width{send(h,LVM_SETCOLUMNWIDTH,i,width);}}}
 pub fn grid_rows(h:HWND,rows:&[Vec<String>]){
     send(h,WM_SETREDRAW,0,0);send(h,LVM_DELETEALLITEMS,0,0);
     for (i,row) in rows.iter().enumerate(){
@@ -467,6 +484,7 @@ unsafe extern "system" fn main_proc(hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->LRESUL
     if msg!=0&&TASKBAR_CREATED.with(|v|v.get()==msg){TRAY_ACTIVE.with(|v|v.set(false));if !tray_install(hwnd)&&!visible(hwnd){let _=ShowWindow(hwnd,SW_MINIMIZE);}return LRESULT(0);}
     if let Some(r)=common_proc(hwnd,msg,w,l){return r;}
     match msg{
+        RESTORE_MESSAGE=>{tray_restore(hwnd);LRESULT(0)}
         TRAY_MESSAGE=>{match l.0 as u32{WM_LBUTTONUP|WM_LBUTTONDBLCLK=>tray_restore(hwnd),WM_RBUTTONUP|WM_CONTEXTMENU=>tray_menu(hwnd),_=>{}}LRESULT(0)}
         WM_SYSCOMMAND if w.0&0xfff0==TRAY_FALLBACK_EXIT&&!TRAY_ACTIVE.with(|v|v.get())=>{tray_exit(hwnd);LRESULT(0)}
         WM_COMMAND=>{
