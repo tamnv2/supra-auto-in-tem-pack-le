@@ -10,10 +10,16 @@ use zeroize::Zeroizing;
 const PROFILE_HASH:&str="6fb9e7c467d8b85d44d8bd713b6f6571c0950672f456ed34066637a3734e8e20";
 type Result<T>=std::result::Result<T,Failure>;
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub enum Failure{Message(String),Rejected(String),Cancelled}
-impl fmt::Display for Failure{fn fmt(&self,f:&mut fmt::Formatter<'_>)->fmt::Result{match self{Self::Message(s)|Self::Rejected(s)=>f.write_str(s),Self::Cancelled=>f.write_str("Đã dừng thao tác tập kết.")}}}
+pub enum Failure{Message(String),Rejected(String),Denied(String),Business(String),Uncertain(String),Cancelled}
+impl fmt::Display for Failure{fn fmt(&self,f:&mut fmt::Formatter<'_>)->fmt::Result{match self{Self::Message(s)|Self::Rejected(s)|Self::Denied(s)|Self::Business(s)|Self::Uncertain(s)=>f.write_str(s),Self::Cancelled=>f.write_str("Đã dừng thao tác tập kết.")}}}
 impl std::error::Error for Failure{}
 fn fail(s:impl Into<String>)->Failure{Failure::Message(s.into())}
+fn stage(e:Failure,phase:&str)->Failure{
+    let label=|s:String|format!("{phase}: {s}");
+    match e{Failure::Message(s)=>Failure::Message(label(s)),Failure::Rejected(s)=>Failure::Rejected(label(s)),
+        Failure::Denied(s)=>Failure::Denied(label(s)),Failure::Business(s)=>Failure::Business(label(s)),
+        Failure::Uncertain(s)=>Failure::Uncertain(label(s)),Failure::Cancelled=>Failure::Cancelled}
+}
 fn local(_:std::io::Error)->Failure{fail("Không đọc hoặc lưu được dữ liệu tập kết tại máy.")}
 fn cancel(c:&AtomicBool)->Result<()>{if c.load(Ordering::Acquire){Err(Failure::Cancelled)}else{Ok(())}}
 #[derive(Deserialize)]
@@ -73,15 +79,28 @@ fn text(v:&Value)->String{v.as_str().map(str::to_owned).unwrap_or_else(||v.to_st
 fn field(p:&Profile,v:&Value,k:&str)->Result<Option<String>>{
     let mut r=None;for part in parts(p,v)?{if let Some(x)=find(part,&p.fields[k]){if x.is_null(){continue;}let t=text(x);if r.as_ref().is_some_and(|y|y!=&t){return Err(fail("Phản hồi tập kết mâu thuẫn."));}r=Some(t);}}Ok(r)
 }
-fn empty(v:&Value)->bool{v.is_null()||v.as_str().is_some_and(|s|s.trim().is_empty())||v.as_array().is_some_and(|a|a.is_empty())}
+fn empty(v:&Value)->bool{v.is_null()||v.as_str().is_some_and(|s|s.trim().is_empty())||v.as_array().is_some_and(|a|a.is_empty())||v.as_object().is_some_and(|o|o.is_empty())}
+fn known_code(p:&Profile,v:&Value)->Option<String>{
+    match v{
+        Value::String(s)=>p.known_errors.iter().find(|c|c.eq_ignore_ascii_case(s.trim())).cloned(),
+        Value::Array(a)=>a.iter().find_map(|x|known_code(p,x)),
+        Value::Object(o)=>o.values().find_map(|x|known_code(p,x)),
+        _=>None
+    }
+}
 fn success(p:&Profile,v:&Value,required:bool)->Result<()>{
     let mut ok=false;for part in parts(p,v)?{
         for k in ["error","messages"]{if find(part,&p.fields[k]).is_some_and(|e|!empty(e)){
-            let code=find(part,&p.fields["error"]).map(text);let safe=code.as_ref().filter(|c|p.known_errors.contains(c));
-            return Err(fail(match safe{Some(c)=>format!("WMS từ chối tác vụ tập kết ({c})."),None=>"WMS từ chối tác vụ tập kết.".into()}));
+            let safe=["error","messages","code"].iter().filter_map(|key|find(part,&p.fields[*key]))
+                .find_map(|value|known_code(p,value));
+            return Err(Failure::Business(match safe{Some(c)=>format!("WMS từ chối tác vụ tập kết ({c})."),None=>"WMS trả lỗi nghiệp vụ chưa nhận diện được mã.".into()}));
         }}
         if let Some(s)=find(part,&p.fields["status"]){if s.is_null()||s.as_str().is_some_and(|s|s.trim().is_empty()){continue;}
-            if matches!(text(s).to_ascii_uppercase().as_str(),"TRUE"|"SUCCESS"|"SUCCEEDED"|"OK"){ok=true;}else{return Err(fail("WMS chưa xác nhận thành công."));}
+            match text(s).to_ascii_uppercase().as_str(){
+                "TRUE"|"SUCCESS"|"SUCCEEDED"|"OK"=>ok=true,
+                "FALSE"|"FAIL"|"FAILED"|"ERROR"=>return Err(Failure::Business("WMS xác nhận tác vụ thất bại.".into())),
+                _=>return Err(fail("Trạng thái phản hồi WMS chưa nhận diện được."))
+            }
         }
     }
     if required&&!ok{return Err(fail("WMS thiếu xác nhận thành công."));}Ok(())
@@ -102,12 +121,12 @@ struct Http(Client);
 impl Http{fn new()->Result<Self>{
     static CLIENT:std::sync::OnceLock<std::result::Result<Client,reqwest::Error>>=std::sync::OnceLock::new();
     CLIENT.get_or_init(||Client::builder().redirect(reqwest::redirect::Policy::none()).retry(reqwest::retry::never())
-        .timeout(Duration::from_secs(60)).pool_idle_timeout(Duration::from_secs(60)).user_agent("SupraHangChan/2.0.2").build()).as_ref().map(|c|Self(c.clone())).map_err(|_|fail("Không khởi tạo được kết nối tập kết."))
+        .timeout(Duration::from_secs(60)).pool_idle_timeout(Duration::from_secs(60)).user_agent(concat!("SupraHangChan/",env!("CARGO_PKG_VERSION"))).build()).as_ref().map(|c|Self(c.clone())).map_err(|_|fail("Không khởi tạo được kết nối tập kết."))
 }}
 impl Transport for Http{
     fn post(&self,url:Url,token:Option<&str>,body:Body)->Result<Response>{
-        let mut req=self.0.post(url).header("Accept","application/json");if let Some(t)=token{req=req.bearer_auth(t);}
-        req=match body{Body::Blank=>req.header("Content-Type","application/json").body(""),Body::Json(v)=>req.json(&v),Body::Form(mut f)=>{
+        let mut req=self.0.post(url).header("Accept","application/json, text/plain, */*");if let Some(t)=token{req=req.bearer_auth(t);}
+        req=match body{Body::Blank=>req.header("Content-Type","application/json; charset=utf-8").body(""),Body::Json(v)=>req.header("Content-Type","application/json; charset=utf-8").json(&v),Body::Form(mut f)=>{
             let r=req.form(&f);use zeroize::Zeroize;for value in f.values_mut(){value.zeroize();}r
         }};
         let res=req.send().map_err(|e|fail(if e.is_timeout(){"Hết thời gian chờ WMS."}else{"Không kết nối được WMS."}))?;
@@ -125,16 +144,20 @@ fn send<T:Transport>(http:&T,p:&Profile,root:&str,action:&str,token:Option<&str>
     cancel(c)?;let resp=http.post(url(root,&p.paths[action])?,token,payload)?;
     if action=="logout"&&resp.status==401{return Ok(None);}
     if token.is_some()&&resp.status==401{return Err(Failure::Rejected("Phiên tập kết đã hết hiệu lực hoặc bị thu hồi. Đăng nhập lại chủ động tại tab Tài khoản tập kết.".into()));}
-    if resp.status==403{return Err(fail("WMS từ chối quyền truy cập. Không tự đăng nhập lại."));}
-    if !(200..300).contains(&resp.status){return Err(fail(if action=="login"{"Không thể đăng nhập tài khoản tập kết."}else{"WMS trả lỗi kết nối hoặc từ chối tác vụ."}));}
+    if resp.status==403{return Err(Failure::Denied("WMS từ chối quyền truy cập (HTTP 403). Không tự đăng nhập lại.".into()));}
+    if !(200..300).contains(&resp.status){
+        let message=format!("WMS trả HTTP {}.",resp.status);
+        if (400..500).contains(&resp.status)&&resp.status!=408{return Err(Failure::Denied(message));}
+        return Err(fail(message));
+    }
     if action=="logout"&&resp.bytes.is_empty(){return Ok(None);}
     let data=Zeroizing::new(resp.bytes);let Unique(v)=serde_json::from_slice::<Unique>(&data).map_err(|_|fail("Phản hồi WMS không đúng định dạng hoặc trùng trường."))?;
     Ok(Some(v))
 }
 fn request<T:Transport>(http:&T,p:&Profile,root:&str,action:&str,token:Option<&str>,payload:Body,c:&AtomicBool)->Result<Value>{send(http,p,root,action,token,payload,c)?.ok_or_else(||fail("Phản hồi tập kết không hợp lệ."))}
 fn read_pending<T:Transport>(http:&T,p:&Profile,r:&Route,token:&str,c:&AtomicBool)->Result<bool>{
-    let reply=request(http,p,&r.root,"pending",Some(token),Body::Json(body(p,&[("jobType",Value::String(p.job_value.clone()))])),c)?;
-    success(p,&reply,false)?;site(p,r,&reply)?;
+    let reply=request(http,p,&r.root,"pending",Some(token),Body::Json(body(p,&[("jobType",Value::String(p.job_value.clone()))])),c).map_err(|e|stage(e,"Kiểm tra Job"))?;
+    success(p,&reply,false).map_err(|e|stage(e,"Kiểm tra Job"))?;site(p,r,&reply)?;
     let pending=field(p,&reply,"pending")?.and_then(|v|v.to_ascii_lowercase().parse::<bool>().ok()).ok_or_else(||fail("WMS chưa xác nhận được Job tại HY1."))?;
     if pending&&!field(p,&reply,"match")?.is_some_and(|v|v.eq_ignore_ascii_case("true")){return Err(fail("Tài khoản đang thực hiện Job khác."));}Ok(pending)
 }
@@ -172,7 +195,7 @@ impl Gather{
                 self.sessions.save(&Session::empty(true)).map_err(local)?;
                 let form=p.form.iter().map(|(k,v)|(k.clone(),match v.as_str(){"{user}"=>account.username.clone(),"{password}"=>account.password.clone(),"{device}"=>config.username.clone(),"{secret}"=>config.password.clone(),_=>v.clone()})).collect();
                 let reply=request(&self.http,&p,&p.auth,"login",None,Body::Form(form),c)?;
-                success(&p,&reply,false)?;
+                success(&p,&reply,false).map_err(|e|stage(e,"Đăng nhập"))?;
                 let token=field(&p,&reply,"token")?.filter(|t|!t.trim().is_empty()).ok_or_else(||fail("Không thể đăng nhập tài khoản tập kết HY1."))?;
                 state=Session{token:Some(token),binding:Some(binding),paused:true};
                 self.sessions.save(&state).map_err(local)?;
@@ -182,7 +205,7 @@ impl Gather{
             if verify||login_reply.is_some(){
                 state.paused=true;self.sessions.save(&state).map_err(local)?;
                 let authenticated=request(&self.http,&p,&p.auth,"auth",Some(token),Body::Blank,c)?;
-                success(&p,&authenticated,false)?;
+                success(&p,&authenticated,false).map_err(|e|stage(e,"Xác thực phiên"))?;
                 let mut known=site(&p,r,&authenticated)?;
                 if let Some(reply)=login_reply.as_ref(){known=site(&p,r,reply)?||known;}
                 if !known{preflight=Some(read_pending(&self.http,&p,r,token,c)?);}
@@ -203,10 +226,23 @@ impl Gather{
 fn run_job<T:Transport>(http:&T,sessions:&Sessions,p:&Profile,r:&Route,token:&str,so:&str,preflight:Option<bool>,c:&AtomicBool)->Result<()>{
     if sessions.pending(so).map_err(local)?{return Err(fail("SO đang chờ xác minh kết quả tập kết."));}
     let has=match preflight{Some(v)=>v,None=>read_pending(http,p,r,token,c)?};
-    if !has{let reply=request(http,p,&r.root,"load",Some(token),Body::Json(body(p,&[("jobType",Value::String(p.job_value.clone()))])),c)?;success(p,&reply,true)?;}
+    if !has{
+        let outcome=request(http,p,&r.root,"load",Some(token),Body::Json(body(p,&[("jobType",Value::String(p.job_value.clone()))])),c)
+            .and_then(|reply|success(p,&reply,true));
+        match outcome{
+            Ok(())=>{},
+            Err(Failure::Message(reason))=>{
+                // A read-only check may establish the job; never resend an uncertain load.
+                if !read_pending(http,p,r,token,c).map_err(|e|stage(e,"Đối chiếu Job"))?{
+                    return Err(fail(format!("Khởi tạo Job chưa xác minh: {reason}")));
+                }
+            },
+            Err(e)=>return Err(stage(e,"Khởi tạo Job"))
+        }
+    }
     let scan=|code:&str,order:Value,job:Value,pick:Value|Body::Json(body(p,&[("code",Value::String(code.into())),("order",order),("job",job),("pick",pick)]));
-    let reply=request(http,p,&r.root,"scan",Some(token),scan(so,Value::Null,Value::Null,Value::Null),c)?;
-    success(p,&reply,false)?;
+    let reply=request(http,p,&r.root,"scan",Some(token),scan(so,Value::Null,Value::Null,Value::Null),c).map_err(|e|stage(e,"Quét SO"))?;
+    success(p,&reply,false).map_err(|e|stage(e,"Quét SO"))?;
     let order=field(p,&reply,"order")?;let point=field(p,&reply,"point")?;let job=field(p,&reply,"job")?;let pick=field(p,&reply,"pick")?;
     if !order.as_ref().is_some_and(|v|v.eq_ignore_ascii_case(so))||[&point,&job,&pick].iter().any(|x|x.as_ref().map_or(true,|s|s.trim().is_empty())){
         return Err(fail("Thông tin SO, Job hoặc điểm tập kết không hợp lệ."));
@@ -214,7 +250,11 @@ fn run_job<T:Transport>(http:&T,sessions:&Sessions,p:&Profile,r:&Route,token:&st
     cancel(c)?;
     sessions.mark_pending(so).map_err(local)?;
     let result=request(http,p,&r.root,"scan",Some(token),scan(&point.unwrap().to_uppercase(),Value::String(so.into()),Value::String(job.unwrap()),Value::String(pick.unwrap())),c).and_then(|v|success(p,&v,true));
-    match result{Ok(())=>Ok(()),Err(Failure::Rejected(s))=>Err(Failure::Rejected(format!("Chưa xác minh kết quả tập kết. {s} Kiểm tra WMS, không gửi lại."))),Err(e)=>Err(fail(format!("Chưa xác minh kết quả tập kết. {e} Kiểm tra WMS; không tự gửi lại.")))}
+    match result{
+        Ok(())=>Ok(()),
+        Err(Failure::Message(s))=>Err(Failure::Uncertain(format!("Xác nhận tập kết: {s}"))),
+        Err(e)=>Err(stage(e,"Xác nhận tập kết; kiểm tra WMS, không tự gửi lại"))
+    }
 }
 #[cfg(test)]
 mod tests{
@@ -238,14 +278,30 @@ mod tests{
         assert!(serde_json::from_str::<Unique>(r#"{"status":true,"STATUS":false}"#).is_err());
         assert!(success(&p,&serde_json::json!({"status":true,"data":{"status":false}}),true).is_err());
         assert!(success(&p,&serde_json::json!({}),true).is_err());
+        assert!(success(&p,&serde_json::json!({"status":true,"messages":{},"error":null}),true).is_ok());
+        assert!(matches!(success(&p,&serde_json::json!({"status":true,"messages":{"message":"failure"}}),true),Err(Failure::Business(_))));
+        assert!(matches!(success(&p,&serde_json::json!({"status":false}),false),Err(Failure::Business(_))));
+        assert!(matches!(success(&p,&serde_json::json!({"status":"unknown"}),true),Err(Failure::Message(_))));
         assert!(site(&p,p.route().unwrap(),&serde_json::json!({"site":"HY2"})).is_err());
         assert!(url("https://example.invalid/","https://other.invalid/").is_err());
     }
     #[test]fn uncertain_gather_never_replays(){
         let dir=tempfile::tempdir().unwrap();let sessions=Sessions::new(dir.path().into());let p=profile();let r=p.route().unwrap();let c=AtomicBool::new(false);
         let h=mock(&[r#"{"pending":true,"match":true}"#,r#"{"order":"SO123","point":"P1","job":"J1","pick":"X1"}"#,r#"{}"#]);
-        assert!(run_job(&h,&sessions,&p,r,"mock","SO123",None,&c).is_err());assert!(sessions.pending("SO123").unwrap());
+        assert!(matches!(run_job(&h,&sessions,&p,r,"mock","SO123",None,&c),Err(Failure::Uncertain(_))));assert!(sessions.pending("SO123").unwrap());
         assert!(run_job(&h,&sessions,&p,r,"mock","SO123",None,&c).is_err());assert_eq!(h.calls.borrow().len(),3);
+    }
+    #[test]fn job_load_uncertain_readback_no_replay(){
+        let dir=tempfile::tempdir().unwrap();let sessions=Sessions::new(dir.path().into());let p=profile();let r=p.route().unwrap();let c=AtomicBool::new(false);
+        let h=mock(&[r#"{"pending":false}"#,r#"{}"#,r#"{"pending":true,"match":true}"#,r#"{"order":"SO123","point":"P1","job":"J1","pick":"X1"}"#,r#"{"status":true}"#]);
+        run_job(&h,&sessions,&p,r,"mock","SO123",None,&c).unwrap();
+        assert_eq!(&*h.calls.borrow(),&["/pending","/load","/pending","/scan","/scan"]);
+    }
+    #[test]fn explicit_business_failure_never_auto_reconciles(){
+        let dir=tempfile::tempdir().unwrap();let sessions=Sessions::new(dir.path().into());let p=profile();let r=p.route().unwrap();let c=AtomicBool::new(false);
+        let h=mock(&[r#"{"pending":true,"match":true}"#,r#"{"order":"SO123","point":"P1","job":"J1","pick":"X1"}"#,r#"{"status":false}"#]);
+        assert!(matches!(run_job(&h,&sessions,&p,r,"mock","SO123",None,&c),Err(Failure::Business(_))));
+        assert!(sessions.pending("SO123").unwrap());assert_eq!(h.calls.borrow().len(),3);
     }
     #[test]fn successful_gather_still_needs_independent_readback(){
         let dir=tempfile::tempdir().unwrap();let sessions=Sessions::new(dir.path().into());let p=profile();let r=p.route().unwrap();let c=AtomicBool::new(false);
