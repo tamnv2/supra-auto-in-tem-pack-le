@@ -1,6 +1,6 @@
 //! Even-only operation coordinator. WMS calls stay on STA; blocking HY1 calls use a worker.
 //! No technical trace or recording. Persistent marker exists only to prevent duplicate writes.
-use crate::{browser::{self,Environment,View,Page},store::{self,BusinessStore,PrintEntry,Correction},session::Sessions,gather::Gather,workflow::{self,Cartons,SkuAudit}};
+use crate::{browser::{self,Environment,View,Page},store::{self,BusinessStore,PrintEntry,Correction},session::Sessions,gather::{Gather,Failure},workflow::{self,Cartons,SkuAudit}};
 use serde::{Deserialize,de::DeserializeOwned};
 use serde_json::{Value,json};
 use chrono::{Local,SecondsFormat};
@@ -201,11 +201,20 @@ fn correct(views:&mut Views,so:&str,q:u32,generation:u64,c:&AtomicBool,marker:&R
     let v=views.get(Page::Correction)?;v.active(false)?;let _=v.suspend_idle();Ok(())
 }
 /// HTTP worker never takes a COM or HWND object; only local paths/validated SO.
-pub fn gather_worker(root:PathBuf,operation:GatherOperation,c:Arc<AtomicBool>)->Result<()>{
+pub fn gather_worker(root:PathBuf,operation:GatherOperation,c:Arc<AtomicBool>)->Result<Option<String>>{
     let(tx,rx)=mpsc::channel();
     thread::spawn(move||{let result=(||{
         let g=Gather::new(root).map_err(msg)?;
-        match operation{GatherOperation::Startup=>g.startup(&c).map(|_|()),GatherOperation::Login=>g.login(&c),GatherOperation::Logout=>g.logout(&c),GatherOperation::Order(so)=>g.run(&so,&c)}.map_err(msg)
+        match operation{
+            GatherOperation::Startup=>g.startup(&c).map(|_|None).map_err(msg),
+            GatherOperation::Login=>g.login(&c).map(|_|None).map_err(msg),
+            GatherOperation::Logout=>g.logout(&c).map(|_|None).map_err(msg),
+            GatherOperation::Order(so)=>match g.run(&so,&c){
+                Ok(())=>Ok(None),
+                Err(Failure::Uncertain(reason))=>Ok(Some(reason)),
+                Err(e)=>Err(msg(e))
+            }
+        }
     })();let _=tx.send(result);});
     // Even if a user cancels, do not return until the HTTP worker releases its operation lock.
     loop{match rx.try_recv(){Ok(v)=>return v,Err(mpsc::TryRecvError::Disconnected)=>return Err("Tiến trình tập kết đã dừng.".into()),Err(mpsc::TryRecvError::Empty)=>{}}
@@ -238,11 +247,18 @@ fn run_inner(views:&mut Views,so:&str,generation:u64,c:Arc<AtomicBool>,op:&mut i
         if !p.status_valid&&gather_pending{return Err("SO có kết quả tập kết chưa xác minh. Kiểm tra trực tiếp WMS trước khi xử lý lại.".into());}
         if !p.status_valid&&p.gather_eligible&&!gathered{
             op.status("ĐANG TẬP KẾT · Chưa in tem");
-            gather_worker(root.clone(),GatherOperation::Order(so.into()),c.clone())?;
+            let uncertain=gather_worker(root.clone(),GatherOperation::Order(so.into()),c.clone())?;
+            if !sessions.pending(so).map_err(storage)?{return Err("Không có dấu xác nhận lượt tập kết. Kiểm tra WMS trước khi tiếp tục.".into());}
+            if uncertain.is_some(){op.status("PHẢN HỒI CHƯA RÕ · Đang đối chiếu WMS, không gửi lại");}
             still(views,generation,&c)?;
             views.get(Page::Print)?.navigate(&url)?;
             let verified=wait_print(views,so,generation,&c,None,"Xác minh trạng thái sau tập kết",30,|p|p.status_valid&&p.tab_ready&&p.sku_known);
-            if verified.is_err(){return Err("Đã gửi tập kết nhưng chưa xác minh được trạng thái. Kiểm tra WMS, không tập kết lại.".into());}
+            if verified.is_err(){
+                return Err(match uncertain{
+                    Some(reason)=>format!("{reason}. Chưa xác minh được trạng thái SO. Kiểm tra WMS, không tập kết lại."),
+                    None=>"Đã gửi tập kết nhưng chưa xác minh được trạng thái. Kiểm tra WMS, không tập kết lại.".into()
+                });
+            }
             sessions.confirm_pending(so).map_err(storage)?;gathered=true;reuse_print=true;continue;
         }
         if !p.status_valid{return Err("SO chưa có trạng thái 'Đã lưu trữ hàng sau đóng gói'.".into());}
