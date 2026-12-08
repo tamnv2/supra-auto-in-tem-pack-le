@@ -89,20 +89,27 @@ fn known_code(p:&Profile,v:&Value)->Option<String>{
     }
 }
 fn success(p:&Profile,v:&Value,required:bool)->Result<()>{
-    let mut ok=false;for part in parts(p,v)?{
+    let nodes=parts(p,v)?;
+    // An explicit error in any envelope takes priority over an unknown status.
+    for part in &nodes{
         for k in ["error","messages"]{if find(part,&p.fields[k]).is_some_and(|e|!empty(e)){
             let safe=["error","messages","code"].iter().filter_map(|key|find(part,&p.fields[*key]))
                 .find_map(|value|known_code(p,value));
             return Err(Failure::Business(match safe{Some(c)=>format!("WMS từ chối tác vụ tập kết ({c})."),None=>"WMS trả lỗi nghiệp vụ chưa nhận diện được mã.".into()}));
         }}
-        if let Some(s)=find(part,&p.fields["status"]){if s.is_null()||s.as_str().is_some_and(|s|s.trim().is_empty()){continue;}
+    }
+    let mut ok=false;let mut unknown=false;
+    for part in nodes{
+        if let Some(s)=find(part,&p.fields["status"]){
+            if s.is_null()||s.as_str().is_some_and(|s|s.trim().is_empty()){continue;}
             match text(s).to_ascii_uppercase().as_str(){
                 "TRUE"|"SUCCESS"|"SUCCEEDED"|"OK"=>ok=true,
                 "FALSE"|"FAIL"|"FAILED"|"ERROR"=>return Err(Failure::Business("WMS xác nhận tác vụ thất bại.".into())),
-                _=>return Err(fail("Trạng thái phản hồi WMS chưa nhận diện được."))
+                _=>unknown=true
             }
         }
     }
+    if unknown{return Err(fail("Trạng thái phản hồi WMS chưa nhận diện được."));}
     if required&&!ok{return Err(fail("WMS thiếu xác nhận thành công."));}Ok(())
 }
 fn site(p:&Profile,r:&Route,v:&Value)->Result<bool>{
@@ -282,6 +289,7 @@ mod tests{
         assert!(matches!(success(&p,&serde_json::json!({"status":true,"messages":{"message":"failure"}}),true),Err(Failure::Business(_))));
         assert!(matches!(success(&p,&serde_json::json!({"status":false}),false),Err(Failure::Business(_))));
         assert!(matches!(success(&p,&serde_json::json!({"status":"unknown"}),true),Err(Failure::Message(_))));
+        assert!(matches!(success(&p,&serde_json::json!({"status":"unknown","data":{"status":false}}),true),Err(Failure::Business(_))));
         assert!(site(&p,p.route().unwrap(),&serde_json::json!({"site":"HY2"})).is_err());
         assert!(url("https://example.invalid/","https://other.invalid/").is_err());
     }
