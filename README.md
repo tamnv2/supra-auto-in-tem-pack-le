@@ -1,4 +1,4 @@
-# Hỗ trợ nghiệp vụ hàng chẵn — v2.0.10
+# Hỗ trợ nghiệp vụ hàng chẵn — v2.0.11
 
 **Phát triển hệ thống - tamnv2 Pick Pack 1291**
 
@@ -66,3 +66,8 @@ Giao diện 5 tab; lịch sử ngay trong In tem chẵn, tài khoản và xác t
 - Cài đặt → Quản lý dữ liệu lưu trữ: xem đường dẫn hiện tại, dung lượng trống ổ đĩa, mở thư mục dữ liệu, số file và kích thước logic của tám nhóm dữ liệu. Chỉ quét metadata theo yêu cầu, trên luồng ưu tiên thấp, không quét lúc khởi động hoặc đang in. Hiển thị thời điểm kết quả gần nhất, đánh dấu kết quả thiếu nếu có mục không đọc được.
 - Chọn thư mục cha trên ổ cố định NTFS để tạo thư mục riêng SupraAutoPackLe, hoặc quay về mặc định. Chỉ thực hiện khi không có nghiệp vụ/khởi tạo HY1 và không có lượt chưa xác minh. Đóng WebView2, chờ tiến trình thoát, sao chép từng file theo luồng, đối chiếu SHA256, số lượng, kích thước và metadata nguồn. Không đụng dữ liệu nguồn; nếu đích là bản dự phòng được quản lý từ lần chuyển trước, lưu trữ bản đó bằng tên khác, không hợp nhất. Không chấp nhận ổ mạng, USB, junction hoặc đích đã có dữ liệu không thuộc danh sách dự phòng. Thư mục mới chỉ cho tài khoản Windows hiện tại và SYSTEM truy cập theo DACL.
 - Chỉ cập nhật vị trí cố định trong LocalAppData sau khi xác minh, sau đó tự khởi động lại. Nếu lỗi, không tự xóa nguồn, giữ vị trí cũ; nếu vị trí đã chuyển không truy cập được thì báo lỗi thay vì tạo dữ liệu rỗng. Không tự xóa các bản dự phòng, chúng vẫn chiếm dung lượng ổ cũ; người dùng có thể quản lý thủ công sau khi xác nhận dữ liệu và chính sách lưu trữ. Không chạy các bản cũ song song; v1.x/2.0.9 không hiểu đường dẫn mới. Cookie WebView2 có thể phải đăng nhập lại. Chưa nghiệm thu trên WMS thực tế hoặc đo CPU/RAM tại máy người dùng.
+
+## v2.0.11
+- Phân biệt lỗi nghiệp vụ, lỗi quyền/phiên và kết quả chưa xác minh; thông báo bước lỗi và mã đã nhận diện. Đối chiếu Job khi phản hồi khởi tạo không rõ, không gửi lại lệnh khởi tạo.
+- Đọc lại đúng SO sau phản hồi tập kết không rõ; chỉ tiếp tục quy trình in khi WMS xác minh trạng thái hợp lệ. Giữ dấu chống gửi trùng và dừng khi lỗi nghiệp vụ hoặc quyền truy cập. Không thay đổi cấu hình HY1, dữ liệu hoặc phiên lưu tại máy.
+- Nghiệm thu WMS thực tế và máy in cần thực hiện riêng; kiểm thử mock không thay thế nghiệm thu hiện trường.
