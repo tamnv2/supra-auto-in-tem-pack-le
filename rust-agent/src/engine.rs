@@ -18,9 +18,9 @@ fn safe_reason(s:&str)->&str{if s.len()<=80&&!s.is_empty()&&s.bytes().all(|b|b.i
 struct PrintPeek{
     ok:bool,reason:String,order_type_known:bool,order_type_even:bool,status_known:bool,status_valid:bool,gather_eligible:bool,
     tab_ready:bool,tab_selected:bool,print_count:u32,dialog_open:bool,range_valid:bool,full_range:bool,
-    sku_known:bool,sku_count:u32,total:u32,begin:u32,finish:u32,finish_raw:String
+    sku_known:bool,sku_count:u32,total:u32,begin:u32,finish:u32,finish_raw:String,blocking_dialog:bool,print_failure:bool
 }
-impl PrintPeek{fn cartons(&self)->Cartons{Cartons{sku_count:self.sku_count,total:self.total,begin:self.begin,finish:self.finish}}fn printable(&self)->bool{self.range_valid&&self.full_range&&self.cartons().printable()}}
+impl PrintPeek{fn cartons(&self)->Cartons{Cartons{sku_count:self.sku_count,total:self.total,begin:self.begin,finish:self.finish}}fn printable(&self)->bool{self.range_valid&&self.sku_count>0&&self.total>0&&self.begin==1&&((self.full_range&&self.finish==self.total)||self.finish==self.total.min(workflow::MAX_PRINT_BATCH))}}
 #[derive(Default,Deserialize)]
 #[serde(default,rename_all="camelCase")]
 struct Handover{
@@ -174,7 +174,8 @@ fn wait_print<F:Fn(&PrintPeek)->bool>(views:&Views,so:&str,generation:u64,c:&Ato
         if let Ok(p)=print_peek(v,so){
             if p.ok&&p.order_type_known&&!p.order_type_even{return Err("DỪNG IN TEM · Loại đơn hàng xuất không phải Chẵn.".into());}
             if p.ok&&p.status_known&&!p.status_valid&&!p.gather_eligible{return Err("DỪNG IN TEM · Trạng thái SO không được phép xử lý.".into());}
-            if p.ok&&p.order_type_even&&pred(&p){
+            if p.ok&&p.print_failure{return Err("WSM hiển thị lỗi in. Không gửi thêm lệnh; kiểm tra trực tiếp WMS.".into());}
+            if p.ok&&p.order_type_even&&!p.blocking_dialog&&pred(&p){
                 if stable.is_some_and(|t|t.elapsed()>=Duration::from_millis(300)){still(views,generation,c)?;return Ok(p);}
                 if stable.is_none(){stable=Some(Instant::now());}
             }else{stable=None;}
@@ -294,7 +295,7 @@ fn run_inner(views:&mut Views,so:&str,generation:u64,c:Arc<AtomicBool>,op:&mut i
         perform(views.get(Page::Print)?,"__supraTemChanV1","OPEN_PRINT",so,None)?;
         let p=wait_print(views,so,generation,&c,Some(&mut scan),"Mở Tùy chọn in nhãn",15,|p|p.dialog_open)?;
         if let Some((before,quantity,reason))=pending.take(){
-            if !p.range_valid||p.total!=quantity||p.finish!=quantity||p.begin!=1{return Err("WMS chưa xác nhận số kiện vừa sửa. Hãy kiểm tra lại trên WMS; không tự in tem.".into());}
+            if !p.printable()||p.total!=quantity{return Err("WMS chưa xác nhận số kiện vừa sửa. Hãy kiểm tra lại trên WMS; không tự in tem.".into());}
             store.append_correction(&Correction{id:uuid::Uuid::new_v4().simple().to_string(),so:so.into(),corrected_at:now(),before_count:before,after_count:quantity,reason:reason.summary(),affected_skus:reason.skus}).map_err(|_|"WMS đã sửa kiện nhưng không lưu được lịch sử. Kiểm tra dữ liệu máy trước khi xử lý tiếp.".to_owned())?;
             marker.clear()?;
         }
@@ -311,7 +312,7 @@ fn run_inner(views:&mut Views,so:&str,generation:u64,c:Arc<AtomicBool>,op:&mut i
         if store::learn_names(&mut watch,&names,&now()).map_err(storage)?{store::write_watch(&root,&watch).map_err(storage)?;}
         let v=views.get(Page::Sku)?;v.active(false)?;let _=v.suspend_idle();
         let raw=if p.finish_raw.trim().is_empty(){"KHÔNG ĐỌC ĐƯỢC".into()}else{p.finish_raw.trim().to_string()};
-        let count=if p.range_valid{format!("{:02} KIỆN",p.finish)}else{format!("{raw} KIỆN")};
+        let count=if p.range_valid{format!("{:02} KIỆN",p.total)}else{format!("{raw} KIỆN")};
         let can_print=p.printable();
         let heading=if can_print{"XÁC NHẬN SỐ KIỆN"}else if raw.contains('.')||raw.contains(','){"SỐ KIỆN THẬP PHÂN KHÔNG HỢP LỆ"}else{"SỐ KIỆN / PHẠM VI KHÔNG HỢP LỆ"};
         let data=Confirmation{heading:heading.into(),count:count.clone(),can_print,matches:scan.matches,all_skus:scan.all_skus};
@@ -331,7 +332,7 @@ fn run_inner(views:&mut Views,so:&str,generation:u64,c:Arc<AtomicBool>,op:&mut i
                     CorrectionDecision::Submit(q,reason)=>{
                         let available=data.all_skus.iter().map(|m|m.sku.to_uppercase()).collect::<std::collections::HashSet<_>>();
                         if !reason.valid(q)||reason.skus.iter().any(|s|!available.contains(s)){return Err("Số kiện hoặc SKU/lý do sửa không hợp lệ.".into());}
-                        let before=if p.finish_raw.trim().is_empty(){if p.finish>0{p.finish.to_string()}else{"Không đọc được".into()}}else{p.finish_raw.trim().into()};
+                        let before=if p.total>0{p.total.to_string()}else if p.finish_raw.trim().is_empty(){"Không đọc được".into()}else{p.finish_raw.trim().into()};
                         pending=Some((before,q,reason));
                         op.status("ĐANG SỬA KIỆN · Chưa in tem");
                         let guard=print_peek(views.get(Page::Print)?,so)?;
@@ -346,7 +347,7 @@ fn run_inner(views:&mut Views,so:&str,generation:u64,c:Arc<AtomicBool>,op:&mut i
         if confirmed_at.is_none(){continue;}
         still(views,generation,&c)?;
         let readback=print_peek(views.get(Page::Print)?,so)?;
-        if !readback.ok||!readback.order_type_even||!readback.status_valid||!readback.sku_known||!readback.dialog_open||!readback.printable()||readback.cartons()!=p.cartons(){
+        if !readback.ok||readback.blocking_dialog||readback.print_failure||!readback.order_type_even||!readback.status_valid||!readback.sku_known||!readback.dialog_open||!readback.printable()||readback.cartons()!=p.cartons(){
             return Err("WMS thay đổi sau khi xác nhận; dừng trước lệnh in.".into());
         }
         still(views,generation,&c)?;
@@ -397,8 +398,12 @@ fn run_inner(views:&mut Views,so:&str,generation:u64,c:Arc<AtomicBool>,op:&mut i
                 wait_print(views,so,generation,&c,None,"Mở lại Tùy chọn in nhãn",15,|p|p.dialog_open&&p.range_valid&&p.total==total)?;
             }
             still(views,generation,&c)?;
-            let set:Action=decode(v.eval(&format!("window.__supraTemChanV1?.perform('SET_BATCH',{}, {}) || {{ok:false}}",json!(so),batch))?)?;
-            if !set.ok{return Err("Không điền được phạm vi in. Chưa gửi lượt này.".into());}
+            let current=print_peek(v,so)?;
+            // Preserve the pre-existing one-click path when WMS already has the exact range.
+            if !(current.range_valid&&current.total==total&&current.begin==begin&&current.finish==finish){
+                let set:Action=decode(v.eval(&format!("window.__supraTemChanV1?.perform('SET_BATCH',{}, {}) || {{ok:false}}",json!(so),batch))?)?;
+                if !set.ok{return Err("Không điền được phạm vi in. Chưa gửi lượt này.".into());}
+            }
             wait_print(views,so,generation,&c,None,"Đối chiếu phạm vi in",15,|p|p.status_valid&&p.tab_selected&&p.sku_known&&p.sku_count==readback.sku_count&&p.dialog_open&&p.range_valid&&p.total==total&&p.begin==begin&&p.finish==finish)?;
             still(views,generation,&c)?;
             let mut codes=store::read_watch(&root).map_err(storage)?.into_iter().map(|r|r.sku).collect::<Vec<_>>();codes.sort();
@@ -425,4 +430,6 @@ fn run_inner(views:&mut Views,so:&str,generation:u64,c:Arc<AtomicBool>,op:&mut i
     let d=tempfile::tempdir().unwrap();let m=ReviewMarker::new(d.path());assert!(!m.pending());m.mark().unwrap();assert!(ReviewMarker::new(d.path()).pending());assert!(m.mark().is_err());m.clear().unwrap();assert!(!m.pending());
 }#[test]fn single_sku_multiple_cartons(){
     let p:PrintPeek=serde_json::from_value(json!({"rangeValid":true,"fullRange":true,"skuCount":1,"begin":1,"finish":2,"total":2})).unwrap();assert!(p.printable());
+    let capped:PrintPeek=serde_json::from_value(json!({"rangeValid":true,"fullRange":false,"skuCount":1,"begin":1,"finish":100,"total":201})).unwrap();assert!(capped.printable());
+    let wrong:PrintPeek=serde_json::from_value(json!({"rangeValid":true,"fullRange":false,"skuCount":1,"begin":1,"finish":99,"total":201})).unwrap();assert!(!wrong.printable());
 }}

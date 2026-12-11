@@ -204,6 +204,21 @@
           fullRange:!!valid && start===1 && end===total
         };
       };
+      // Never click through another visible dialog, or continue past explicit WMS errors.
+      // Closing the exact label dialog is only UI-level acknowledgement, not a printer receipt.
+      const printAlerts=()=>{
+        const printDialog=modal();
+        const dialogs=[...document.querySelectorAll('mat-dialog-container'),...document.querySelectorAll('[role="dialog"]')].filter(visible);
+        const blockingDialog=dialogs.some(el=>!printDialog||
+          (el!==printDialog&&!el.contains?.(printDialog)&&!printDialog.contains?.(el)));
+        const notices=[...document.querySelectorAll('mat-snack-bar-container,[role="alert"]'),...dialogs];
+        const printFailure=notices.some(el=>{
+          if(!visible(el)||el===printDialog)return false;
+          const t=norm(el.innerText||el.textContent);
+          return /(?:^|\s)(?:lỗi|thất bại|không thành công|không thể in|in không thành công|error|failed)(?:[\s:!.]|$)/u.test(t);
+        });
+        return {blockingDialog,printFailure};
+      };
       const detail = so => {
         if (!pathOk(so)) return {ok:false,reason:'WRONG_PAGE'};
         const evidence = statusEvidence();
@@ -217,7 +232,7 @@
           statusKnown:known,statusValid,gatherEligible:evidence.gatherEligible===true,statusSource:evidence.source || (known?'LABEL':'UNKNOWN'),tabReady:hasTab,
           tabSelected:selectedTab(),printCount:printButtons().length,
           ...sku,
-          ...modalInfo(so)};
+          ...modalInfo(so),...printAlerts()};
       };
       const exactBatch = (p,b) => b && [b.begin,b.finish,b.total].every(Number.isSafeInteger) &&
         b.begin>0 && b.finish>=b.begin && b.finish<=b.total &&
@@ -226,6 +241,7 @@
         p.begin===b.begin && p.finish===b.finish;
       const action = (name,so,batch) => {
         const p = detail(so);
+        if (p.blockingDialog || p.printFailure)return {ok:false,reason:'WMS_DIALOG_OR_ERROR'};
         if (!p.ok || !p.orderTypeEven || !p.statusValid || !p.tabReady)
           return {ok:false,reason:p.reason};
         if (name === 'TAB') {

@@ -17,7 +17,7 @@ assert.doesNotMatch(script, /\b(?:localStorage|sessionStorage|document\.cookie)\
 assert.match(script,/dialogReason/);
 function fixture({status='Đã lưu trữ hàng sau đóng gói', total='4',
   begin='1', end='4', prints=1, confirmButtons=1, decorative=[],
-  omitStatusCaption=false, duplicateStatusTiles=false,sku='2',units='24',orderType='Chẵn',splitType=false,conflictingType=false,modalSo=null}={}) {
+  omitStatusCaption=false, duplicateStatusTiles=false,sku='2',units='24',orderType='Chẵn',splitType=false,conflictingType=false,modalSo=null,afterPrintError=false,afterPrintDialog=false}={}) {
   const so='SOABC12345';
   let activeTab=false, dialogOpen=false, commandCount=0;
   const css={display:'block',visibility:'visible'};
@@ -51,6 +51,7 @@ function fixture({status='Đã lưu trữ hàng sau đóng gói', total='4',
       q==='input[name="endPackage"]'?[input2]:
       q==='button'?confirms:[]
   });
+  const errorNotice=make({innerText:'In nhãn thất bại'});const unrelated=make({innerText:'Thông báo WMS'});
   const statusEl=make({tagName:'DIV'});
   const nodes=[
     ...(!omitStatusCaption?[{textContent:'Trạng thái:',parentElement:statusEl}]:[]),
@@ -69,8 +70,9 @@ function fixture({status='Đã lưu trữ hàng sau đóng gói', total='4',
         return [...(duplicateStatusTiles?[status,status]:[status]),...(orderType===null?[]:splitType?['Loại đơn hàng xuất:',orderType]:['Loại đơn hàng xuất: '+orderType])]
           .map(text=>make({innerText:text}));
       if(q==='button.app-table-action-button')return rows;
-      if(q==='mat-dialog-container')return dialogOpen?[dialog]:[];
+      if(q==='mat-dialog-container')return dialogOpen?[dialog]:afterPrintDialog&&commandCount>0?[unrelated]:[];
       if(q==='[role="dialog"]')return dialogOpen?[dialog]:[];
+      if(q==='mat-snack-bar-container,[role="alert"]')return afterPrintError&&commandCount>0?[errorNotice]:[];
       return [];
     }
   };
@@ -233,3 +235,10 @@ assert.equal(f.commands(),0);}
 
 {const f=fixture({modalSo:'SOABC12345EXTRA'});f.api.perform('TAB',f.so);f.api.perform('OPEN_PRINT',f.so);
 assert.equal(f.api.peek(f.so).rangeValid,false);assert.equal(f.api.perform('PRINT_LABEL',f.so).ok,false);assert.equal(f.commands(),0);}
+
+for(const option of [{afterPrintError:true},{afterPrintDialog:true}]){
+ const f=fixture(option);f.api.perform('TAB',f.so);f.api.perform('OPEN_PRINT',f.so);
+ assert.equal(f.api.perform('PRINT_LABEL',f.so).ok,true);
+ const p=f.api.peek(f.so);assert.equal(p.printFailure||p.blockingDialog,true);
+ assert.equal(f.api.perform('OPEN_PRINT',f.so).ok,false);assert.equal(f.commands(),1);
+}
