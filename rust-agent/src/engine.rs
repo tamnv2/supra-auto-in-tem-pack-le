@@ -321,7 +321,11 @@ fn run_inner(views:&mut Views,so:&str,generation:u64,c:Arc<AtomicBool>,op:&mut i
             still(views,generation,&c)?;
             match op.confirm(&data){
                 Decision::Exit=>{op.status("ĐÃ THOÁT · Không gửi lệnh in");return Ok(());}
-                Decision::Correct=>match op.correction(&count,&data.all_skus){
+                Decision::Correct=>{
+                    if store.print_progress(so).map_err(storage)?.is_some_and(|v|v.pending.is_some()||(v.sent>0&&v.sent<v.total)){
+                        return Err("SO còn lượt in dở/chưa xác minh. Không sửa số kiện cho đến khi đối chiếu xong.".into());
+                    }
+                    match op.correction(&count,&data.all_skus){
                     CorrectionDecision::Back=>continue,
                     CorrectionDecision::Exit=>{op.status("ĐÃ THOÁT · Không sửa / in tem");return Ok(());}
                     CorrectionDecision::Submit(q,reason)=>{
@@ -335,7 +339,7 @@ fn run_inner(views:&mut Views,so:&str,generation:u64,c:Arc<AtomicBool>,op:&mut i
                         correct(views,so,q,generation,&c,marker)?;
                         break None;
                     }
-                },
+                }},
                 Decision::Print=>{if !can_print{return Err("Số kiện/phạm vi WMS không hợp lệ. Không in.".into());}break Some(now());}
             }
         }};
@@ -373,7 +377,10 @@ fn run_inner(views:&mut Views,so:&str,generation:u64,c:Arc<AtomicBool>,op:&mut i
                     v
                 }
             }
-            None=>PrintProgress{so:so.into(),attempt:uuid::Uuid::new_v4().simple().to_string(),total,sent:0,pending:None}
+            None=>{
+                if store.historical_so(so).map_err(storage)?&&!op.verify_print(&format!("SO {so} có lịch sử in từ trước, không có tiến độ từng lượt. Đã đối chiếu thực tế và xác nhận in lại toàn bộ?")){return Ok(());}
+                PrintProgress{so:so.into(),attempt:uuid::Uuid::new_v4().simple().to_string(),total,sent:0,pending:None}
+            }
         };
         store.save_print_progress(&progress).map_err(storage)?;
         while let Some((begin,finish))=workflow::next_batch(total,progress.sent){
@@ -405,7 +412,7 @@ fn run_inner(views:&mut Views,so:&str,generation:u64,c:Arc<AtomicBool>,op:&mut i
             if !action.ok{return Err(format!("Không xác nhận được lượt in ({}). Kiểm tra WMS trước khi tiếp tục.",safe_reason(&action.reason)));}
             // A closed exact dialog is the existing UI completion signal, not physical printer acknowledgement.
             wait_print(views,so,generation,&c,None,"WMS xác nhận đóng hộp thoại",25,|p|p.status_valid&&p.tab_selected&&!p.dialog_open)?;
-            row.confirmed_at=now();
+            row.confirmed_at=now();progress.pending=Some(row.clone());store.save_print_progress(&progress).map_err(storage)?;
             store.append_print(&row).map_err(|_|"Đã gửi lệnh in nhưng không lưu được lịch sử. Kiểm tra dữ liệu máy.".to_owned())?;
             progress.sent=finish;progress.pending=None;store.save_print_progress(&progress).map_err(storage)?;
             marker.clear()?;

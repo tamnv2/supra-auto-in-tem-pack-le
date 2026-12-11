@@ -17,7 +17,7 @@ assert.doesNotMatch(script, /\b(?:localStorage|sessionStorage|document\.cookie)\
 assert.match(script,/dialogReason/);
 function fixture({status='Đã lưu trữ hàng sau đóng gói', total='4',
   begin='1', end='4', prints=1, confirmButtons=1, decorative=[],
-  omitStatusCaption=false, duplicateStatusTiles=false,sku='2',units='24',orderType='Chẵn',splitType=false,conflictingType=false}={}) {
+  omitStatusCaption=false, duplicateStatusTiles=false,sku='2',units='24',orderType='Chẵn',splitType=false,conflictingType=false,modalSo=null}={}) {
   const so='SOABC12345';
   let activeTab=false, dialogOpen=false, commandCount=0;
   const css={display:'block',visibility:'visible'};
@@ -45,7 +45,7 @@ function fixture({status='Đã lưu trữ hàng sau đóng gói', total='4',
     innerText:'In Nhãn', click:()=>{commandCount++;dialogOpen=false;}
   }));
   const dialog=make({
-    innerText:'Tùy chọn in nhãn Mã SO: '+so+' Tổng số thùng: '+total+
+    innerText:'Tùy chọn in nhãn Mã SO: '+(modalSo||so)+' Tổng số thùng: '+total+
       ' Số thùng bắt đầu: Số thùng kết thúc: In Nhãn Thoát',
     querySelectorAll:(q)=>q==='input[name="startPackage"]'?[input1]:
       q==='input[name="endPackage"]'?[input2]:
@@ -230,3 +230,6 @@ for(const total of [1,99,100,101,199,200,201,350,1000]){
 assert.equal(f.api.perform('SET_BATCH',f.so,{begin:1,finish:101,total:201}).ok,false);
 assert.equal(f.api.perform('SET_BATCH',f.so,{begin:101,finish:200,total:202}).ok,false);
 assert.equal(f.commands(),0);}
+
+{const f=fixture({modalSo:'SOABC12345EXTRA'});f.api.perform('TAB',f.so);f.api.perform('OPEN_PRINT',f.so);
+assert.equal(f.api.peek(f.so).rangeValid,false);assert.equal(f.api.perform('PRINT_LABEL',f.so).ok,false);assert.equal(f.commands(),0);}

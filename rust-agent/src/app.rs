@@ -148,7 +148,8 @@ impl App{
         for (i,id) in [WEB_PRINT,WEB_CORRECTION,WEB_SKU,WEB_HIDE,WEB_LOCK,WEB_STOP].iter().enumerate(){self.rect(*id,gap+i as i32*(web_width+gap),s(55),web_width,s(38));}
         let browser_y=if self.web_page==Page::Correction&&!self.busy{s(169)}else{s(124)};
         self.rect(WEB_DONE,gap,s(124),w-2*gap,s(40));self.rect(WEB_BUSY,pad,s(95),body,s(26));
-        n::set_text(self.h(WEB_BUSY),if self.busy{&n::get_text(self.h(STATE))}else if self.manual_lock{"TRÌNH DUYỆT ĐANG KHÓA · Chỉ quan sát"}else{"TRÌNH DUYỆT ĐANG MỞ KHÓA"});
+        let web_status=if self.busy{format!("ĐANG KHÓA · {}",n::get_text(self.h(STATE)))}else if self.manual_lock{"TRÌNH DUYỆT ĐANG KHÓA · Chỉ quan sát".into()}else{"TRÌNH DUYỆT ĐANG MỞ KHÓA".into()};
+        n::set_text(self.h(WEB_BUSY),&web_status);
         n::set_text(self.h(WEB_LOCK),if workflow::browser_locked(self.manual_lock,self.busy){"MỞ KHÓA TRÌNH DUYỆT"}else{"KHÓA TRÌNH DUYỆT"});
         n::enable(self.h(WEB_LOCK),!self.busy);
         for id in WEB_PARENTS{self.rect(id,0,browser_y,w,(bottom-browser_y).max(1));}
@@ -186,7 +187,7 @@ impl App{
         if let Some(v)=self.views.as_ref(){let _=v.resize();}
         if let Some(v)=&self.display{let _=v.select(if self.page==WEB{Some(self.web_page)}else{None});let _=v.resize();}
     }
-    fn status(&self,s:&str){n::set_text(self.h(STATE),s);}
+    fn status(&self,s:&str){n::set_text(self.h(STATE),s);if self.busy{n::set_text(self.h(WEB_BUSY),&format!("ĐANG KHÓA · {s}"));}}
     // Readiness is independent of tab layout. Refresh it whenever the underlying
     // state changes, even if the user is already on the even-print page.
     fn apply_print_controls(&self,ready:bool,review:bool){
@@ -346,6 +347,7 @@ impl App{
         let generation=self.ready.ok_or_else(||"Chưa xác nhận SUPRA SẴN SÀNG hoặc máy in WMS. Không thể in tem.".to_string())?;
         let so=n::get_text(self.h(SO)).trim().to_uppercase();
         if !workflow::valid_so(&so){return Err("Mã SO không hợp lệ (5–50 ký tự A-Z, số, _ hoặc -).".into());}
+        if self.views.is_none(){return Err("Web WMS chưa sẵn sàng.".into());}
         let c=Arc::new(AtomicBool::new(false));self.set_busy(true,Some(c.clone()));
         let mut views=self.views.take().ok_or_else(||"Web WMS chưa sẵn sàng.".to_string())?;
         let mut ui=NativeOperator{owner:self.hwnd,status:self.h(STATE),web_status:self.h(WEB_BUSY)};
@@ -621,7 +623,7 @@ fn filter_dates(owner:HWND)->Result<Option<(Option<NaiveDate>,Option<NaiveDate>)
     }
 }
 struct NativeOperator{owner:HWND,status:HWND,web_status:HWND}
-impl NativeOperator{fn update(&self,s:&str){n::set_text(self.status,s);n::set_text(self.web_status,s);}}
+impl NativeOperator{fn update(&self,s:&str){n::set_text(self.status,s);n::set_text(self.web_status,&format!("ĐANG KHÓA · {s}"));}}
 impl engine::Operator for NativeOperator{
     fn verify_print(&mut self,message:&str)->bool{n::ask(self.owner,"Xác minh lượt in",message)}
     fn status(&mut self,s:&str){self.update(s);}
@@ -758,7 +760,7 @@ pub fn run()->Result<()>{
             let (mode,page)=spec.split_once('-').ok_or("UI_PREVIEW_ARGUMENT")?;
             n::set_theme(app.hwnd,if mode=="dark"{THEME_DARK}else{THEME_LIGHT},12);
             app.page=match page{"even"=>EVEN,"settings"=>SETTINGS,"sku"=>SKU,"info"=>INFO,"web"=>WEB,_=>return Err("UI_PREVIEW_PAGE".into())};
-            let rows=vec![vec!["1".into(),"07/12/2026".into(),"14:26:31".into(),"SO-DEMO-003".into(),"4".into()],vec!["2".into(),"07/12/2026".into(),"14:24:09".into(),"SO-DEMO-002".into(),"1".into()],vec!["3".into(),"07/12/2026".into(),"14:20:18".into(),"SO-DEMO-001".into(),"8".into()]];
+            let rows=vec![vec!["1".into(),"07/12/2026".into(),"14:26:31".into(),"SO-DEMO-003".into(),"1".into(),"201".into(),"3/3".into(),"201".into(),"201".into()],vec!["2".into(),"07/12/2026".into(),"14:24:09".into(),"SO-DEMO-003".into(),"100".into(),"201".into(),"2/3".into(),"101".into(),"200".into()],vec!["3".into(),"07/12/2026".into(),"14:20:18".into(),"SO-DEMO-003".into(),"100".into(),"201".into(),"1/3".into(),"1".into(),"100".into()]];
             n::grid_rows(app.h(HISTORY_GRID),&rows);
             n::grid_rows(app.h(SKU_GRID),&[vec!["1".into(),"10000001".into(),"Sản phẩm minh họa A".into(),"07/12/2026 09:15:00".into(),"07/12/2026 09:15:00".into()],vec!["2".into(),"10000002".into(),"Sản phẩm minh họa B".into(),"07/12/2026 09:20:00".into(),"07/12/2026 09:20:00".into()]]);
             n::set_text(app.h(SKU_STATE),"2 SKU");
@@ -796,6 +798,13 @@ pub fn run()->Result<()>{
             app.busy=true;app.apply_print_controls(true,false);
             if enabled(app.h(SO)){return Err("UI_SMOKE_SO_BUSY_LOCK".into());}
             app.busy=false;
+            app.page=WEB;app.web_visible=true;app.web_page=Page::Print;
+            for manual in [false,true]{
+                app.manual_lock=manual;app.layout();if enabled(app.h(WEB_PARENTS[0]))==manual||!n::visible(app.h(WEB_PARENTS[0]))||!enabled(app.h(WEB_LOCK)){return Err("UI_SMOKE_MANUAL_WEB_LOCK".into());}
+                app.busy=true;app.layout();if enabled(app.h(WEB_PARENTS[0]))||!n::visible(app.h(WEB_PARENTS[0]))||enabled(app.h(WEB_LOCK)){return Err("UI_SMOKE_BUSY_WEB_VISIBLE_LOCK".into());}
+                app.busy=false;app.layout();if enabled(app.h(WEB_PARENTS[0]))==manual{return Err("UI_SMOKE_RESTORE_WEB_LOCK".into());}
+            }
+            app.manual_lock=false;app.page=EVEN;app.layout();
             let (_tx,rx)=mpsc::channel();app.startup=Some(rx);app.apply_print_controls(true,false);
             if enabled(app.h(SO)){return Err("UI_SMOKE_SO_STARTUP_LOCK".into());}
             app.startup=None;app.apply_print_controls(true,false);

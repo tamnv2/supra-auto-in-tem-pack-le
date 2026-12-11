@@ -1,7 +1,7 @@
 //! Compatible local business records. No technical logs, uploads, or credentials.
 use chrono::{NaiveDate, NaiveDateTime};
 use serde::{Serialize, Deserialize, de::DeserializeOwned};
-use std::{collections::{HashMap,HashSet},fs::{self,OpenOptions},io::{self,BufRead,BufReader,Write},path::{Path,PathBuf}};
+use std::{cell::RefCell,collections::{HashMap,HashSet},fs::{self,OpenOptions},io::{self,BufRead,BufReader,Write},path::{Path,PathBuf}};
 use crate::workflow::{valid_code,valid_so};
 fn invalid() -> io::Error { io::Error::new(io::ErrorKind::InvalidData,"Dữ liệu nghiệp vụ không hợp lệ.") }
 fn json_err(_:serde_json::Error)->io::Error { invalid() }
@@ -48,6 +48,8 @@ impl PrintEntry {
         Ok(timestamp(&self.confirmed_at)?.date())
     }
 }
+// Read historical SO identifiers once per process/root, not on each scan. Never invent old batch ranges.
+thread_local!{static HISTORY_SO:RefCell<Option<(PathBuf,HashSet<String>)>>=RefCell::new(None);}
 pub struct BusinessStore { root:PathBuf }
 impl BusinessStore {
     pub fn new(root:PathBuf)->Self{Self{root}}
@@ -61,7 +63,8 @@ impl BusinessStore {
     pub fn append_print(&mut self,row:&PrintEntry)->io::Result<()>{
         let day=row.day()?;fs::create_dir_all(self.history_dir())?;
         if row.batch.is_some()&&self.batch_saved(row)?{return Ok(());}
-        append(&self.history_dir().join(format!("{day}.jsonl")),row)
+        append(&self.history_dir().join(format!("{day}.jsonl")),row)?;
+        HISTORY_SO.with(|cache|{if let Some((root,codes))=cache.borrow_mut().as_mut(){if root==&self.root{codes.insert(row.so.clone());}}});Ok(())
     }
     pub fn batch_saved(&self,row:&PrintEntry)->io::Result<bool>{
         let Some(b)=&row.batch else{return Ok(false);};
@@ -70,6 +73,24 @@ impl BusinessStore {
         for r in rows{if r.so==row.so&&r.batch.as_ref().is_some_and(|v|v.attempt==b.attempt&&v.begin==b.begin){
             if r.batch!=row.batch||r.cartons!=row.cartons{return Err(invalid());}found=true;
         }}Ok(found)
+    }
+    pub fn historical_so(&self,so:&str)->io::Result<bool>{
+        if !valid_so(so){return Err(invalid());}
+        HISTORY_SO.with(|cache|{
+            let mut cache=cache.borrow_mut();
+            if cache.as_ref().map_or(true,|(root,_)|root!=&self.root){
+                let mut codes=HashSet::new();
+                match fs::read_dir(self.history_dir()){
+                    Ok(entries)=>for e in entries{let p=e?.path();if p.extension().and_then(|v|v.to_str())==Some("jsonl"){
+                        for r in lines::<PrintEntry>(&p)?{r.day()?;codes.insert(r.so);}
+                    }},
+                    Err(e)if e.kind()==io::ErrorKind::NotFound=>{},
+                    Err(e)=>return Err(e),
+                }
+                *cache=Some((self.root.clone(),codes));
+            }
+            Ok(cache.as_ref().is_some_and(|(_,codes)|codes.contains(so)))
+        })
     }
     fn progress_path(&self,so:&str)->io::Result<PathBuf>{
         if !valid_so(so){return Err(invalid());}
@@ -176,7 +197,7 @@ mod tests{
         store.save_print_progress(&p).unwrap();assert_eq!(store.print_progress("SO123").unwrap(),Some(p.clone()));
         store.append_print(&row).unwrap();store.append_print(&row).unwrap();assert!(store.batch_saved(&row).unwrap());
         p.sent=100;p.pending=None;store.save_print_progress(&p).unwrap();
-        assert_eq!(store.print_progress("SO123").unwrap(),Some(p));assert_eq!(store.prints(row.day().unwrap()).unwrap().len(),1);
+        assert_eq!(store.print_progress("SO123").unwrap(),Some(p));assert_eq!(store.prints(row.day().unwrap()).unwrap().len(),1);assert!(store.historical_so("SO123").unwrap());assert!(!store.historical_so("SO999").unwrap());
     }
     #[test]fn wire_format(){
         let r:PrintEntry=serde_json::from_str(r#"{"ConfirmedAt":"2026-12-06T20:00:00","SO":"SO123","Cartons":2}"#).unwrap();

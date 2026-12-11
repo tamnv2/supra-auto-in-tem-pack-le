@@ -178,7 +178,7 @@
       const modalInfo = (so) => {
         const dlg = modal();
         if (!dlg) {
-          const any=[...document.querySelectorAll('mat-dialog-container,[role="dialog"]')]
+          const any=[...document.querySelectorAll('mat-dialog-container'),...document.querySelectorAll('[role="dialog"]')]
             .some(el=>visible(el)&&norm(el.innerText).includes('tùy chọn in nhãn'));
           return {dialogOpen:any,rangeValid:false,dialogReason:any?'PRINT_DIALOG_AMBIGUOUS':'PRINT_DIALOG_ABSENT'};
         }
@@ -261,7 +261,7 @@
           return {ok:true,reason:'BATCH_FIELDS_SET'};
         }
         if (name === 'PRINT_LABEL') {
-          if (!p.dialogOpen || !p.rangeValid ||
+          if (!p.dialogOpen || !p.rangeValid || !p.tabSelected || !p.skuKnown ||
               (batch ? !exactBatch(p,batch) : (!p.fullRange || p.total>100)))
             return {ok:false,reason:p.dialogReason || 'INVALID_RANGE'};
           const dlg = modal();
