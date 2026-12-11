@@ -12,6 +12,13 @@ impl Cartons {
         self.finish == self.total
     }
 }
+pub const MAX_PRINT_BATCH:u32=100;
+pub fn batch_count(total:u32)->u32{total/MAX_PRINT_BATCH+u32::from(total%MAX_PRINT_BATCH!=0)}
+pub fn next_batch(total:u32,sent:u32)->Option<(u32,u32)>{
+    if sent>=total||sent%MAX_PRINT_BATCH!=0{return None;}
+    Some((sent+1,sent.saturating_add(MAX_PRINT_BATCH).min(total)))
+}
+pub fn browser_locked(manual:bool,busy:bool)->bool{manual||busy}
 pub fn auto_print(cartons:Cartons, audit_complete:bool, matches:usize)->bool {
     cartons.printable() && cartons.sku_count==1 && cartons.total==1 && audit_complete && matches==0
 }
@@ -109,6 +116,16 @@ impl Job {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]fn ranges_no_overlap_or_gaps(){
+        for total in [1,99,100,101,199,200,201,350,1000]{
+            let(mut sent,mut count)=(0,0);
+            while let Some((start,end))=next_batch(total,sent){assert_eq!(start,sent+1);assert!(end-start<100);sent=end;count+=1;}
+            assert_eq!(sent,total);assert_eq!(count,batch_count(total));
+        }
+        assert_eq!(next_batch(0,0),None);assert_eq!(next_batch(201,99),None);
+        assert_eq!(next_batch(u32::MAX,4_294_967_200),Some((4_294_967_201,u32::MAX)));
+    }
+    #[test]fn manual_browser_state_survives_busy(){for manual in [false,true]{assert_eq!(browser_locked(manual,false),manual);assert!(browser_locked(manual,true));assert_eq!(browser_locked(manual,false),manual);}}
     fn page() -> Page { Page { size: 100, start: 1, end: 2, rows: 2, total: 2, last: true } }
     #[test] fn one_sku_multiple_cartons_valid() {
         assert!(Cartons { sku_count:1,begin:1,finish:2,total:2 }.printable());

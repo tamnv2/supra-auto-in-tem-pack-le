@@ -18,17 +18,23 @@ pub fn print_day(store:&BusinessStore,path:&Path,day:NaiveDate)->Result<usize>{
     let header=Format::new().set_bold().set_background_color(Color::RGB(0x17304C)).set_font_color(Color::White);
     let date=Format::new().set_num_format("dd/mm/yyyy");
     let time=Format::new().set_num_format("hh:mm:ss");
-    for (i,h) in ["STT","Ngày","Giờ in","SO","Số kiện"].iter().enumerate(){sheet.write_string_with_format(0,i as u16,*h,&header)?;}
+    for (i,h) in ["STT","Ngày","Giờ in","SO","Số tem","Tổng kiện SO","Lượt in","Từ kiện","Đến kiện"].iter().enumerate(){sheet.write_string_with_format(0,i as u16,*h,&header)?;}
     for (i,r) in rows.iter().enumerate(){let row=(i+1) as u32;let dt=timestamp(&r.confirmed_at)?;
         sheet.write_number(row,0,row as f64)?;
         sheet.write_datetime_with_format(row,1,dt.date(),&date)?;
         sheet.write_datetime_with_format(row,2,dt.time(),&time)?;
         sheet.write_string(row,3,&r.so)?;
         sheet.write_number(row,4,r.cartons as f64)?;
+        if let Some(b)=&r.batch{
+            sheet.write_number(row,5,b.total as f64)?;
+            sheet.write_string(row,6,r.batch_label())?;
+            sheet.write_number(row,7,b.begin as f64)?;
+            sheet.write_number(row,8,b.finish as f64)?;
+        }
     }
-    for (i,w) in [8.,16.,14.,30.,12.].iter().enumerate(){sheet.set_column_width(i as u16,*w)?;}
+    for (i,w) in [8.,16.,14.,30.,12.,16.,12.,12.,12.].iter().enumerate(){sheet.set_column_width(i as u16,*w)?;}
     sheet.set_freeze_panes(1,0)?;
-    sheet.autofilter(0,0,rows.len() as u32,4)?;
+    sheet.autofilter(0,0,rows.len() as u32,8)?;
     book.save(path)?;Ok(rows.len())
 }
 pub fn corrections(store:&BusinessStore,path:&Path,from:Option<NaiveDate>,to:Option<NaiveDate>)->Result<usize>{
@@ -75,7 +81,7 @@ mod tests{
     #[test]fn xlsx_written_and_day_filter(){
         let dir=tempfile::tempdir().unwrap();let mut store=BusinessStore::new(dir.path().into());
         let day=NaiveDate::from_ymd_opt(2026,12,6).unwrap();
-        store.append_print(&PrintEntry{confirmed_at:"2026-12-06T20:00:00".into(),so:"SO123".into(),cartons:2}).unwrap();
+        store.append_print(&PrintEntry{confirmed_at:"2026-12-06T20:00:00".into(),so:"SO123".into(),cartons:2,batch:None}).unwrap();
         let out=dir.path().join("history.xlsx");assert_eq!(print_day(&store,&out,day).unwrap(),1);
         assert_eq!(&std::fs::read(out).unwrap()[..2],b"PK");
     }

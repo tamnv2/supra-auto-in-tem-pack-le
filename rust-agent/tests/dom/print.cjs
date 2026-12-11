@@ -21,6 +21,7 @@ function fixture({status='Đã lưu trữ hàng sau đóng gói', total='4',
   const so='SOABC12345';
   let activeTab=false, dialogOpen=false, commandCount=0;
   const css={display:'block',visibility:'visible'};
+  class Input {get value(){return this._value;} set value(v){this._value=v;} dispatchEvent(){} }
   const make=(extra={})=>({
     isConnected:true,disabled:false,
     getClientRects:()=>[{}],getAttribute:(k)=>null,
@@ -38,8 +39,8 @@ function fixture({status='Đã lưu trữ hàng sau đóng gói', total='4',
     querySelector:()=>({textContent:'print'}),
     click:()=>{dialogOpen=true;}
   }));
-  const input1=make({value:begin});
-  const input2=make({value:end});
+  const input1=Object.assign(new Input(),make({value:begin}));
+  const input2=Object.assign(new Input(),make({value:end}));
   const confirms=Array.from({length:confirmButtons},()=>make({
     innerText:'In Nhãn', click:()=>{commandCount++;dialogOpen=false;}
   }));
@@ -78,7 +79,7 @@ function fixture({status='Đã lưu trữ hàng sau đóng gói', total='4',
     getComputedStyle:()=>css,
     location:{protocol:'https:',hostname:'wms-supra.winmart.vn',
       pathname:'/sft3/app/saleorder/details/'+so,search:'?PickType=PickOrder'},
-    Number,String,RegExp,Array
+    Number,String,RegExp,Array,HTMLInputElement:Input,Event:class Event{}
   };
   vm.runInNewContext(script,context);
   return {api:window.__supraTemChanV1,so,
@@ -209,3 +210,23 @@ for(const status of ['Đã lấy hàng','Đã lưu trữ hàng sau đóng gói']
 }
 {const f=fixture({splitType:true});assert.equal(f.api.peek(f.so).orderTypeEven,true);}
 {const f=fixture({conflictingType:true});assert.equal(f.api.peek(f.so).orderTypeEven,false);}
+
+for(const total of [1,99,100,101,199,200,201,350,1000]){
+  const f=fixture({total:String(total),end:String(total)});
+  f.api.perform('TAB',f.so);
+  for(let begin=1;begin<=total;begin+=100){
+    assert.equal(f.api.perform('OPEN_PRINT',f.so).ok,true);
+    const b={begin,finish:Math.min(begin+99,total),total};
+    if(total>100 && begin===1)assert.equal(f.api.perform('PRINT_LABEL',f.so).ok,false);
+    assert.equal(f.api.perform('SET_BATCH',f.so,b).ok,true);
+    const p=f.api.peek(f.so);assert.equal(p.begin,b.begin);assert.equal(p.finish,b.finish);
+    assert.equal(f.api.perform('PRINT_LABEL',f.so,{...b,finish:b.finish+1}).ok,false);
+    assert.equal(f.api.perform('PRINT_LABEL',f.so,b).ok,true);
+    assert.equal(f.api.perform('PRINT_LABEL',f.so,b).ok,false);
+  }
+  assert.equal(f.commands(),Math.ceil(total/100));
+}
+{const f=fixture({total:'201',end:'201'});f.api.perform('TAB',f.so);f.api.perform('OPEN_PRINT',f.so);
+assert.equal(f.api.perform('SET_BATCH',f.so,{begin:1,finish:101,total:201}).ok,false);
+assert.equal(f.api.perform('SET_BATCH',f.so,{begin:101,finish:200,total:202}).ok,false);
+assert.equal(f.commands(),0);}

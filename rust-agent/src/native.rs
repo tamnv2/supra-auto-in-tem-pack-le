@@ -658,7 +658,7 @@ unsafe extern "system" fn main_proc(hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->LRESUL
                 if n.idFrom==HISTORY_DATE as usize&&n.code==DTN_DATETIMECHANGE{if BUSY.with(|b|b.get()){dispatch_aux(HISTORY_DATE);}else{enqueue(Event::Command(HISTORY_DATE));}}
             }LRESULT(0)
         }
-        WM_SIZE=>{enqueue(Event::Resize);LRESULT(0)}
+        WM_SIZE=>{if BUSY.with(|b|b.get()){dispatch_aux(0);}else{enqueue(Event::Resize);}LRESULT(0)}
         WM_DPICHANGED=>{
             if l.0!=0{let r=unsafe{&*(l.0 as *const RECT)};unsafe{let _=SetWindowPos(hwnd,None,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOZORDER|SWP_NOACTIVATE);}}
             enqueue(Event::Resize);LRESULT(0)

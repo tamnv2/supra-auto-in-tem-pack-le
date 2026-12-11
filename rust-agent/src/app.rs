@@ -13,6 +13,7 @@ fn nav_page(id:u16)->Option<u16>{id.checked_sub(NAV).filter(|p|PAGES.contains(p)
 const NAV:u16=100;const FOOTER:u16=190;
 const SO:u16=200;const SHOW:u16=201;const READY:u16=202;const STOP:u16=203;const EXPORT_CORRECTION:u16=204;const REVIEW:u16=205;
 const WEB_HIDE:u16=220;const WEB_PRINT:u16=221;const WEB_CORRECTION:u16=222;const WEB_SKU:u16=223;const WEB_DONE:u16=224;const WEB_STOP:u16=225;
+const WEB_LOCK:u16=226;
 const WEB_PARENTS:[u16;3]=[230,231,232];
 const THEME_AUTO:u16=245;const THEME_LIGHT:u16=246;const THEME_DARK:u16=247;const THEME_LABEL:u16=1048;
 const STORAGE:u16=248;
@@ -40,12 +41,13 @@ struct App{
     hwnd:HWND,controls:HashMap<u16,Widget>,page:u16,web_visible:bool,web_page:Page,
     root:PathBuf,views:Option<Views>,ready:Option<u64>,busy:bool,
     watch:Vec<WatchItem>,startup:Option<mpsc::Receiver<Result<()>>>,redirects:u8,last_redirect:Instant,printer_stage:u8,printer_started:Option<Instant>,
-    smoke:bool,restart:bool,aux_state:Option<Rc<Cell<(u16,bool,Page)>>>
+    smoke:bool,restart:bool,aux_state:Option<Rc<Cell<(u16,bool,Page)>>>,manual_lock:bool,display:Option<engine::ViewDisplay>
 }
 impl App{
     fn create(root:PathBuf,smoke:bool)->Result<Self>{
-        let hwnd=n::main_window(&format!("{PRODUCT_NAME} | 2.0.10"))?;
-        let mut a=Self{hwnd,controls:HashMap::new(),page:WEB,web_visible:true,web_page:Page::Print,root,views:None,ready:None,busy:false,watch:vec![],startup:None,redirects:0,last_redirect:Instant::now()-Duration::from_secs(5),printer_stage:0,printer_started:None,smoke,restart:false,aux_state:None};
+        let hwnd=n::main_window(&format!("{PRODUCT_NAME} | {}",env!("CARGO_PKG_VERSION")))?;
+        let manual_lock=fs::read_to_string(root.join("browser-lock.txt")).map(|v|v.trim()=="1").unwrap_or(false);
+        let mut a=Self{hwnd,controls:HashMap::new(),page:WEB,web_visible:true,web_page:Page::Print,root,views:None,ready:None,busy:false,watch:vec![],startup:None,redirects:0,last_redirect:Instant::now()-Duration::from_secs(5),printer_stage:0,printer_started:None,smoke,restart:false,aux_state:None,manual_lock,display:None};
         let mode=fs::read_to_string(a.root.join("ui-theme.txt")).ok().and_then(|v|v.trim().parse::<u16>().ok()).filter(|m|(245..=247).contains(m)).unwrap_or(THEME_AUTO);
         n::set_theme(a.hwnd,mode,Local::now().hour());a.compose()?;a.layout();a.refresh_accounts();a.refresh_watch();a.refresh_history();a.controls_state();Ok(a)
     }
@@ -62,7 +64,7 @@ impl App{
         self.l(Some(EVEN),SO_LABEL,"MÃ SO",12,true,false)?;self.e(EVEN,SO,"",23,ES_UPPERCASE as u32,50)?;
         self.l(Some(EVEN),STATE,"CHỜ THIẾT LẬP MÁY IN · Đăng nhập và chọn máy in WMS",12,true,false)?;
         for (id,text) in [(SHOW,"ẨN TRÌNH DUYỆT"),(READY,"SUPRA SẴN SÀNG"),(STOP,"DỪNG IN TEM"),(EXPORT_CORRECTION,"XUẤT BÁO CÁO SỬA KIỆN"),(REVIEW,"ĐÃ KIỂM TRA WMS · MỞ KHÓA")]{self.b(Some(EVEN),id,text)?;}
-        for (id,text) in [(WEB_PRINT,"WMS · KIỆN HÀNG"),(WEB_CORRECTION,"WMS · SỬA KIỆN"),(WEB_SKU,"WMS · THÔNG TIN CHÍNH"),(WEB_HIDE,"ẨN TRÌNH DUYỆT"),(WEB_DONE,"ĐÃ SỬA XONG · KIỂM TRA LẠI SO"),(WEB_STOP,"DỪNG THIẾT LẬP")]{self.b(Some(WEB),id,text)?;}
+        for (id,text) in [(WEB_PRINT,"WMS · KIỆN HÀNG"),(WEB_CORRECTION,"WMS · SỬA KIỆN"),(WEB_SKU,"WMS · THÔNG TIN CHÍNH"),(WEB_HIDE,"ẨN TRÌNH DUYỆT"),(WEB_DONE,"ĐÃ SỬA XONG · KIỂM TRA LẠI SO"),(WEB_STOP,"DỪNG IN TEM"),(WEB_LOCK,"KHÓA TRÌNH DUYỆT")]{self.b(Some(WEB),id,text)?;}
         for id in WEB_PARENTS{let h=n::browser_parent(self.hwnd,id)?;self.insert(id,Some(WEB),h,10,false);}
         self.l(Some(INFO),INFO_TITLE,"THÔNG TIN VÀ BẢO MẬT PHẦN MỀM",21,true,false)?;
         let h=n::checkbox(self.hwnd,"Tự chạy khi đăng nhập Windows",AUTOSTART)?;self.insert(AUTOSTART,Some(SETTINGS),h,11,true);
@@ -79,7 +81,7 @@ impl App{
         self.l(Some(SETTINGS),ACCOUNTS_TITLE,"TÀI KHOẢN TẬP KẾT",18,true,false)?;
         self.l(Some(SETTINGS),SETTINGS_NOTE,"Thiết lập máy in trực tiếp trên WMS, sau đó xác nhận SUPRA SẴN SÀNG.",11,false,false)?;
         self.l(Some(SETTINGS),PROFILE_STATE,"",10,false,false)?;
-        self.l(Some(WEB),WEB_BUSY,"ĐANG THỰC HIỆN NGHIỆP VỤ WMS · Chờ hoàn tất hoặc bấm DỪNG IN TEM để thao tác trực tiếp trình duyệt.",14,true,true)?;
+        self.l(Some(WEB),WEB_BUSY,"",10,false,false)?;
         for (id,text,pt,bold) in [(HY_TITLE,"Kho HY1",18,true),(HY_USER_L,"Tên đăng nhập",10,false),(HY_PASS_L,"Mật khẩu",10,false),(HY_NOTE,"Để trống mật khẩu nếu giữ nguyên tài khoản đã lưu.",10,false),(HY_STATE,"Chưa lưu tài khoản.",10,false),(HY_SESSION,"Chưa có phiên tập kết HY1",10,true),(CLIENT_TITLE,"Xác thực tập kết",18,true),(CLIENT_USER_L,"Định danh client được cấp",10,false),(CLIENT_PASS_L,"OAuth client secret",10,false),(CLIENT_NOTE,"Để trống mật khẩu nếu giữ nguyên tài khoản đã lưu.",10,false),(CLIENT_STATE,"Chưa lưu tài khoản.",10,false),(CLIENT_ACTIVATION,"Chưa kích hoạt máy.",10,true)]{self.l(Some(SETTINGS),id,text,pt,bold,false)?;}
         self.e(SETTINGS,HY_USER,"",11,0,256)?;self.e(SETTINGS,HY_PASS,"",11,ES_PASSWORD as u32,512)?;
         self.e(SETTINGS,CLIENT_USER,"",11,0,256)?;self.e(SETTINGS,CLIENT_PASS,"",11,ES_PASSWORD as u32,512)?;
@@ -93,7 +95,7 @@ impl App{
         let h=n::date(self.hwnd,HISTORY_DATE)?;self.insert(HISTORY_DATE,Some(EVEN),h,11,false);
         self.b(Some(EVEN),HISTORY_FOLDER,"MỞ THƯ MỤC LƯU TRỮ")?;self.b(Some(EVEN),HISTORY_EXPORT,"XUẤT EXCEL LỊCH SỬ")?;
         self.l(Some(EVEN),HISTORY_STATE,"",10,false,false)?;
-        let h=n::grid(self.hwnd,HISTORY_GRID,&[("STT",90),("Ngày",200),("Giờ in",190),("SO",350),("Số kiện",170)])?;self.insert(HISTORY_GRID,Some(EVEN),h,10,false);
+        let h=n::grid(self.hwnd,HISTORY_GRID,&[("STT",60),("Ngày",110),("Giờ in",100),("SO",250),("Số tem",80),("Tổng kiện",90),("Lượt",80),("Từ kiện",80),("Đến kiện",80)])?;self.insert(HISTORY_GRID,Some(EVEN),h,10,false);
         if !self.smoke{n::set_checked(self.h(AUTOSTART),auto_enabled());}
         Ok(())
     }
@@ -108,8 +110,8 @@ impl App{
             if *id==REVIEW{show=self.page==EVEN&&ReviewMarker::new(&self.root).pending();}
             if matches!(*id,SETTINGS_NOTE|INFO_NOTE|HY_NOTE|CLIENT_NOTE){show=false;}
             if *id==HISTORY_STATE{show=self.page==EVEN&&!n::get_text(c.h).is_empty();}
-            if *id==WEB_BUSY{show=self.page==WEB&&self.busy;}
-            if WEB_PARENTS.contains(id){show=self.page==WEB&&!self.busy&&*id==WEB_PARENTS[self.web_page as usize];}
+            if *id==WEB_BUSY{show=self.page==WEB;}
+            if WEB_PARENTS.contains(id){show=self.page==WEB&&*id==WEB_PARENTS[self.web_page as usize];n::enable(c.h,!workflow::browser_locked(self.manual_lock,self.busy));}
             if *id==WEB_DONE{show=self.page==WEB&&!self.busy&&self.web_page==Page::Correction;}
             if *id==WEB_STOP{show=self.page==WEB&&self.busy;}
             n::show(c.h,show);if show{n::font(c.h,c.pt,c.bold);}
@@ -140,12 +142,15 @@ impl App{
         if self.page==EVEN{
             n::grid_header_font(self.h(HISTORY_GRID));
             let inner=(body-s(20)).max(1);
-            n::grid_widths(self.h(HISTORY_GRID),&[inner*8/100,inner*19/100,inner*17/100,inner*41/100,inner*15/100]);
+            n::grid_widths(self.h(HISTORY_GRID),&[inner*5/100,inner*12/100,inner*10/100,inner*26/100,inner*9/100,inner*11/100,inner*9/100,inner*9/100,inner*9/100]);
         }
-        let web_width=(w-6*gap)/5;
-        for (i,id) in [WEB_PRINT,WEB_CORRECTION,WEB_SKU,WEB_HIDE,WEB_STOP].iter().enumerate(){self.rect(*id,gap+i as i32*(web_width+gap),s(55),web_width,s(38));}
-        let browser_y=if self.web_page==Page::Correction{s(145)}else{s(100)};
-        self.rect(WEB_DONE,gap,s(100),w-2*gap,s(40));self.rect(WEB_BUSY,pad,s(170),body,s(130));
+        let web_width=(w-7*gap)/6;
+        for (i,id) in [WEB_PRINT,WEB_CORRECTION,WEB_SKU,WEB_HIDE,WEB_LOCK,WEB_STOP].iter().enumerate(){self.rect(*id,gap+i as i32*(web_width+gap),s(55),web_width,s(38));}
+        let browser_y=if self.web_page==Page::Correction&&!self.busy{s(169)}else{s(124)};
+        self.rect(WEB_DONE,gap,s(124),w-2*gap,s(40));self.rect(WEB_BUSY,pad,s(95),body,s(26));
+        n::set_text(self.h(WEB_BUSY),if self.busy{&n::get_text(self.h(STATE))}else if self.manual_lock{"TRÌNH DUYỆT ĐANG KHÓA · Chỉ quan sát"}else{"TRÌNH DUYỆT ĐANG MỞ KHÓA"});
+        n::set_text(self.h(WEB_LOCK),if workflow::browser_locked(self.manual_lock,self.busy){"MỞ KHÓA TRÌNH DUYỆT"}else{"KHÓA TRÌNH DUYỆT"});
+        n::enable(self.h(WEB_LOCK),!self.busy);
         for id in WEB_PARENTS{self.rect(id,0,browser_y,w,(bottom-browser_y).max(1));}
         self.rect(INFO_TITLE,pad,top,body,s(48));
         self.rect(AUTOSTART,pad,s(100),body/2-gap,s(36));self.rect(CLEAR_BROWSER,w-pad-s(285),s(100),s(285),s(36));
@@ -179,6 +184,7 @@ impl App{
         self.rect(SKU_STATE,pad,s(134),body,s(42));self.rect(SKU_GRID,pad,s(180),body,(bottom-s(180)-gap).max(1));
         if self.page==SKU{n::grid_header_font(self.h(SKU_GRID));n::grid_widths(self.h(SKU_GRID),&[body*7/100,body*17/100,body*36/100,body*20/100,body*20/100-4]);}
         if let Some(v)=self.views.as_ref(){let _=v.resize();}
+        if let Some(v)=&self.display{let _=v.select(if self.page==WEB{Some(self.web_page)}else{None});let _=v.resize();}
     }
     fn status(&self,s:&str){n::set_text(self.h(STATE),s);}
     // Readiness is independent of tab layout. Refresh it whenever the underlying
@@ -213,7 +219,7 @@ impl App{
         self.busy=on;n::busy(on,c);
         if on{
             let state=Rc::new(Cell::new((self.page,self.web_visible,self.web_page)));self.aux_state=Some(state.clone());
-            let mut aux=Self{hwnd:self.hwnd,controls:self.controls.clone(),page:self.page,web_visible:self.web_visible,web_page:self.web_page,root:self.root.clone(),views:None,ready:None,busy:true,watch:self.watch.clone(),startup:None,redirects:0,last_redirect:Instant::now(),printer_stage:0,printer_started:None,smoke:self.smoke,restart:false,aux_state:None};
+            let mut aux=Self{hwnd:self.hwnd,controls:self.controls.clone(),page:self.page,web_visible:self.web_visible,web_page:self.web_page,root:self.root.clone(),views:None,ready:None,busy:true,watch:self.watch.clone(),startup:None,redirects:0,last_redirect:Instant::now(),printer_stage:0,printer_started:None,smoke:self.smoke,restart:false,aux_state:None,manual_lock:self.manual_lock,display:self.views.as_ref().map(|v|v.display())};
             n::auxiliary(Some(Box::new(move|id|{
                 let result=aux.aux_command(id);
                 state.set((aux.page,aux.web_visible,aux.web_page));
@@ -237,7 +243,9 @@ impl App{
         if self.select_info(id){return Ok(());}
         if let Some(page)=nav_page(id){if self.page!=page{self.page=page;if self.page==WEB{self.web_visible=true;}self.layout();}return Ok(());}
         match id{
+            0=>{self.layout();Ok(())},
             SHOW|WEB_HIDE=>{self.web_visible=!self.web_visible;self.page=if self.web_visible{WEB}else{EVEN};self.layout();Ok(())},
+            WEB_PRINT|WEB_CORRECTION|WEB_SKU=>{self.web_page=match id{WEB_PRINT=>Page::Print,WEB_CORRECTION=>Page::Correction,_=>Page::Sku};self.page=WEB;self.web_visible=true;self.layout();Ok(())},
             SKU_ADD|SKU_EDIT|SKU_DELETE|HISTORY_DATE|HISTORY_FOLDER|HISTORY_EXPORT|EXPORT_CORRECTION|AUTOSTART=>self.command(id),
             _=>{n::toast(self.hwnd,"Nghiệp vụ đang chạy. Thao tác này dùng chung WMS hoặc phiên HY1; hãy thực hiện sau khi hoàn tất.");Ok(())}
         }
@@ -340,7 +348,7 @@ impl App{
         if !workflow::valid_so(&so){return Err("Mã SO không hợp lệ (5–50 ký tự A-Z, số, _ hoặc -).".into());}
         let c=Arc::new(AtomicBool::new(false));self.set_busy(true,Some(c.clone()));
         let mut views=self.views.take().ok_or_else(||"Web WMS chưa sẵn sàng.".to_string())?;
-        let mut ui=NativeOperator{owner:self.hwnd,status:self.h(STATE)};
+        let mut ui=NativeOperator{owner:self.hwnd,status:self.h(STATE),web_status:self.h(WEB_BUSY)};
         let result=engine::run(&mut views,&so,generation,c.clone(),&mut ui);
         let stopped=c.load(std::sync::atomic::Ordering::Acquire);
         self.views=Some(views);self.set_busy(false,None);
@@ -452,7 +460,7 @@ impl App{
         let result=n::get_date(self.h(HISTORY_DATE)).and_then(|day|BusinessStore::new(self.root.clone()).prints(day).map_err(safe));
         match result{
             Ok(rows)=>{
-                let data=rows.iter().enumerate().map(|(i,r)|{let dt=store::timestamp(&r.confirmed_at).ok();vec![(i+1).to_string(),dt.map(|t|t.format("%d/%m/%Y").to_string()).unwrap_or_default(),dt.map(|t|t.format("%H:%M:%S").to_string()).unwrap_or_default(),r.so.clone(),r.cartons.to_string()]}).collect::<Vec<_>>();
+                let data=rows.iter().enumerate().map(|(i,r)|{let dt=store::timestamp(&r.confirmed_at).ok();vec![(i+1).to_string(),dt.map(|t|t.format("%d/%m/%Y").to_string()).unwrap_or_default(),dt.map(|t|t.format("%H:%M:%S").to_string()).unwrap_or_default(),r.so.clone(),r.cartons.to_string(),r.batch.as_ref().map(|b|b.total.to_string()).unwrap_or_default(),r.batch_label(),r.batch.as_ref().map(|b|b.begin.to_string()).unwrap_or_default(),r.batch.as_ref().map(|b|b.finish.to_string()).unwrap_or_default()]}).collect::<Vec<_>>();
                 n::grid_rows(self.h(HISTORY_GRID),&data);n::set_text(self.h(HISTORY_STATE),"");n::enable(self.h(HISTORY_EXPORT),true);
             }
             Err(_)=>{n::grid_rows(self.h(HISTORY_GRID),&[]);n::set_text(self.h(HISTORY_STATE),"Không đọc được lịch sử ngày này. Dữ liệu gốc được giữ nguyên.");n::enable(self.h(HISTORY_EXPORT),false);}
@@ -514,6 +522,7 @@ impl App{
             SO=>self.print(),SHOW=>if self.web_visible{self.hide_browser()}else{self.reveal()},READY=>self.manual_ready(),STOP=>{n::toast(self.hwnd,"Không có lượt in tem tự động đang chạy.");Ok(())},
             REVIEW=>self.review(),EXPORT_CORRECTION=>self.export_correction(),
             WEB_HIDE=>self.hide_browser(),
+            WEB_LOCK=>{let locked=!self.manual_lock;let mut f=tempfile::NamedTempFile::new_in(&self.root).map_err(safe)?;use std::io::Write;f.write_all(if locked{b"1"}else{b"0"}).map_err(safe)?;f.as_file().sync_all().map_err(safe)?;f.persist(self.root.join("browser-lock.txt")).map_err(|e|safe(e.error))?;self.manual_lock=locked;self.controls_state();Ok(())},
             WEB_PRINT|WEB_CORRECTION|WEB_SKU=>{
                 self.web_page=match id{WEB_PRINT=>Page::Print,WEB_CORRECTION=>Page::Correction,_=>Page::Sku};
                 self.activate_tab(WEB)
@@ -611,9 +620,10 @@ fn filter_dates(owner:HWND)->Result<Option<(Option<NaiveDate>,Option<NaiveDate>)
         }
     }
 }
-struct NativeOperator{owner:HWND,status:HWND}
-impl NativeOperator{fn update(&self,s:&str){n::set_text(self.status,s);}}
+struct NativeOperator{owner:HWND,status:HWND,web_status:HWND}
+impl NativeOperator{fn update(&self,s:&str){n::set_text(self.status,s);n::set_text(self.web_status,s);}}
 impl engine::Operator for NativeOperator{
+    fn verify_print(&mut self,message:&str)->bool{n::ask(self.owner,"Xác minh lượt in",message)}
     fn status(&mut self,s:&str){self.update(s);}
     fn confirm(&mut self,data:&Confirmation)->Decision{
         match confirmation_dialog(self.owner,data){Ok(d)=>d,Err(e)=>{n::warn(self.owner,"Đối chiếu số kiện",&e);Decision::Exit}}

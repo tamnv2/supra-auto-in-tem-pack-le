@@ -177,7 +177,11 @@
       };
       const modalInfo = (so) => {
         const dlg = modal();
-        if (!dlg) return {dialogOpen:false, rangeValid:false, dialogReason:'PRINT_DIALOG_ABSENT'};
+        if (!dlg) {
+          const any=[...document.querySelectorAll('mat-dialog-container,[role="dialog"]')]
+            .some(el=>visible(el)&&norm(el.innerText).includes('tùy chọn in nhãn'));
+          return {dialogOpen:any,rangeValid:false,dialogReason:any?'PRINT_DIALOG_AMBIGUOUS':'PRINT_DIALOG_ABSENT'};
+        }
         const inputs = [...dlg.querySelectorAll('input[name="startPackage"]')].filter(visible);
         const ends = [...dlg.querySelectorAll('input[name="endPackage"]')].filter(visible);
         if (inputs.length !== 1 || ends.length !== 1)
@@ -187,7 +191,7 @@
         const start = positiveInt(inputs[0].value);
         const end = positiveInt(ends[0].value);
         const text = compact(dlg.innerText);
-        const soMatch = text.includes(so);
+        const soMatch = [...text.matchAll(/Mã SO:\s*([A-Z0-9_-]+)(?=\s|$)/gi)].length===1 && text.match(/Mã SO:\s*([A-Z0-9_-]+)(?=\s|$)/i)?.[1]===so;
         const valid = !!total && !!start && !!end && start <= end && end <= total && soMatch;
         return {
           dialogOpen:true, rangeValid:valid,
@@ -215,7 +219,12 @@
           ...sku,
           ...modalInfo(so)};
       };
-      const action = (name,so) => {
+      const exactBatch = (p,b) => b && [b.begin,b.finish,b.total].every(Number.isSafeInteger) &&
+        b.begin>0 && b.finish>=b.begin && b.finish<=b.total &&
+        (b.begin-1)%100===0 && b.finish===Math.min(b.total,b.begin+99) &&
+        p.total===b.total && p.dialogOpen && p.rangeValid && p.tabSelected && p.skuKnown &&
+        p.begin===b.begin && p.finish===b.finish;
+      const action = (name,so,batch) => {
         const p = detail(so);
         if (!p.ok || !p.orderTypeEven || !p.statusValid || !p.tabReady)
           return {ok:false,reason:p.reason};
@@ -233,8 +242,27 @@
           button.click();
           return {ok:true,reason:'PRINT_DIALOG_REQUESTED'};
         }
+        if (name === 'SET_BATCH') {
+          if (!p.dialogOpen || !p.rangeValid || !p.tabSelected || !p.skuKnown ||
+              !batch || ![batch.begin,batch.finish,batch.total].every(Number.isSafeInteger) ||
+              p.total!==batch.total || batch.begin<1 || (batch.begin-1)%100!==0 ||
+              batch.finish!==Math.min(batch.total,batch.begin+99) || batch.begin>batch.finish)
+            return {ok:false,reason:'INVALID_BATCH'};
+          const dlg=modal();
+          const start=unique([...dlg.querySelectorAll('input[name="startPackage"]')].filter(enabled));
+          const end=unique([...dlg.querySelectorAll('input[name="endPackage"]')].filter(enabled));
+          if(!start||!end)return {ok:false,reason:'PACKAGE_INPUT_AMBIGUOUS'};
+          const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set;
+          if(!setter)return {ok:false,reason:'INPUT_SETTER_ABSENT'};
+          // End first when extending; start first when shrinking below the current start.
+          const fill=(el,value)=>{setter.call(el,String(value));el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));};
+          if(batch.finish<p.begin){fill(start,batch.begin);fill(end,batch.finish);}
+          else{fill(end,batch.finish);fill(start,batch.begin);}
+          return {ok:true,reason:'BATCH_FIELDS_SET'};
+        }
         if (name === 'PRINT_LABEL') {
-          if (!p.dialogOpen || !p.rangeValid || !p.fullRange)
+          if (!p.dialogOpen || !p.rangeValid ||
+              (batch ? !exactBatch(p,batch) : (!p.fullRange || p.total>100)))
             return {ok:false,reason:p.dialogReason || 'INVALID_RANGE'};
           const dlg = modal();
           if (!dlg) return {ok:false,reason:'PRINT_DIALOG_ABSENT'};

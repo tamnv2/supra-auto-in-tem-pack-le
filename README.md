@@ -1,4 +1,4 @@
-# Hỗ trợ nghiệp vụ hàng chẵn — v2.0.11
+# Hỗ trợ nghiệp vụ hàng chẵn — v2.0.12
 
 **Phát triển hệ thống - tamnv2 Pick Pack 1291**
 
@@ -71,3 +71,8 @@ Giao diện 5 tab; lịch sử ngay trong In tem chẵn, tài khoản và xác t
 - Phân biệt lỗi nghiệp vụ, lỗi quyền/phiên và kết quả chưa xác minh; thông báo bước lỗi và mã đã nhận diện. Đối chiếu Job khi phản hồi khởi tạo không rõ, không gửi lại lệnh khởi tạo.
 - Đọc lại đúng SO sau phản hồi tập kết không rõ; chỉ tiếp tục quy trình in khi WMS xác minh trạng thái hợp lệ. Giữ dấu chống gửi trùng và dừng khi lỗi nghiệp vụ hoặc quyền truy cập. Không thay đổi cấu hình HY1, dữ liệu hoặc phiên lưu tại máy.
 - Nghiệm thu WMS thực tế và máy in cần thực hiện riêng; kiểm thử mock không thay thế nghiệm thu hiện trường.
+
+## v2.0.12 — Candidate
+- Chia tuần tự tối đa 100 tem/lượt, đối chiếu đúng SO, tổng và phạm vi trước mỗi lần click. Lưu thời gian từng lượt sau xác nhận UI đóng hộp thoại, số tem, tổng kiện, số lượt và phạm vi. Dấu tiến độ lưu local trong PrintHistory/progress; lượt chưa rõ kết quả không tự phát lại. Xác minh thủ công trước tiếp tục/in lại; lịch sử cũ giữ nguyên, không suy diễn phạm vi cũ.
+- Trình duyệt WMS hiển thị trong lúc nghiệp vụ chạy, cho phép đổi tab quan sát và ẩn/hiện; khóa tương tác qua cửa sổ cha Win32, không che nội dung. Khóa thủ công độc lập với khóa nghiệp vụ và lưu local. Không tạo phiên trình duyệt phụ.
+- Tín hiệu xác nhận hiện có chỉ là click và hộp thoại đóng, không phải xác nhận máy in vật lý hoặc biên nhận từ WMS. Phải nghiệm thu trực tiếp giới hạn 100 và hành vi phản hồi WMS, khóa WebView2 ở máy Windows thực tế.

@@ -1,10 +1,10 @@
 //! Even-only operation coordinator. WMS calls stay on STA; blocking HY1 calls use a worker.
 //! No technical trace or recording. Persistent marker exists only to prevent duplicate writes.
-use crate::{browser::{self,Environment,View,Page},store::{self,BusinessStore,PrintEntry,Correction},session::Sessions,gather::{Gather,Failure},workflow::{self,Cartons,SkuAudit}};
+use crate::{browser::{self,Environment,View,Page},store::{self,BusinessStore,PrintEntry,PrintBatch,PrintProgress,Correction},session::Sessions,gather::{Gather,Failure},workflow::{self,Cartons,SkuAudit}};
 use serde::{Deserialize,de::DeserializeOwned};
 use serde_json::{Value,json};
 use chrono::{Local,SecondsFormat};
-use std::{path::{Path,PathBuf},fs,io::Write,sync::{Arc,atomic::{AtomicBool,Ordering},mpsc},time::{Duration,Instant},thread};
+use std::{cell::{Cell,RefCell},rc::{Rc,Weak},path::{Path,PathBuf},fs,io::Write,sync::{Arc,atomic::{AtomicBool,Ordering},mpsc},time::{Duration,Instant},thread};
 use windows::Win32::Foundation::HWND;
 pub type Result<T>=std::result::Result<T,String>;
 fn msg(e:impl std::fmt::Display)->String{e.to_string()}
@@ -45,19 +45,38 @@ fn sleep_pump(ms:u64)->Result<()>{
     let end=Instant::now()+Duration::from_millis(ms);
     while Instant::now()<end{browser::pump()?;thread::sleep(Duration::from_millis(8));}Ok(())
 }
+#[derive(Clone)]
+pub struct ViewDisplay{parents:[HWND;3],items:Rc<RefCell<[Option<Weak<View>>;3]>>,selected:Rc<Cell<Option<Page>>>}
+impl ViewDisplay{
+    fn new(parents:[HWND;3])->Self{Self{parents,items:Rc::new(RefCell::new([None,None,None])),selected:Rc::new(Cell::new(None))}}
+    pub fn select(&self,p:Option<Page>)->Result<()>{
+        self.selected.set(p);
+        let items=self.items.borrow().clone();
+        for (i,item) in items.iter().enumerate(){if let Some(v)=item.as_ref().and_then(Weak::upgrade){v.visible(p.is_some_and(|p|p as usize==i))?;}}
+        Ok(())
+    }
+    pub fn resize(&self)->Result<()>{
+        let items=self.items.borrow().clone();
+        for(i,item)in items.iter().enumerate(){if let Some(v)=item.as_ref().and_then(Weak::upgrade){
+            let mut r=windows::Win32::Foundation::RECT::default();unsafe{windows::Win32::UI::WindowsAndMessaging::GetClientRect(self.parents[i],&mut r).map_err(msg)?;}
+            v.bounds(r.right,r.bottom)?;
+        }}Ok(())
+    }
+}
 pub struct Views{
-    env:Environment,parents:[HWND;3],items:[Option<View>;3],
-    shown:Option<Page>,root:PathBuf
+    env:Environment,parents:[HWND;3],items:[Option<Rc<View>>;3],
+    display:ViewDisplay,root:PathBuf
 }
 impl Views{
     pub fn new(root:&Path,parents:[HWND;3])->Result<Self>{
         let env=Environment::create(&root.join("webview2-profile"))?;
-        let mut s=Self{env,parents,items:[None,None,None],shown:None,root:root.into()};
+        let mut s=Self{env,parents,items:[None,None,None],display:ViewDisplay::new(parents),root:root.into()};
         let print=s.ensure(Page::Print)?;
         // Preserve WebView2 site cookies and SSO between normal starts.
         print.navigate(browser::LOGIN)?;
         Ok(s)
     }
+    pub fn display(&self)->ViewDisplay{self.display.clone()}
     pub fn browser_process_id(&self)->Result<u32>{self.get(Page::Print)?.browser_process_id()}
     pub fn generation(&self)->u64{self.env.signals().generation()}
     pub fn failed(&self)->bool{self.env.signals().failed()}
@@ -67,15 +86,14 @@ impl Views{
         if self.items[i].is_none(){let v=self.env.open(self.parents[i],page)?;
             let mut r=windows::Win32::Foundation::RECT::default();
             unsafe{windows::Win32::UI::WindowsAndMessaging::GetClientRect(self.parents[i],&mut r).map_err(msg)?;}
-            v.bounds(r.right,r.bottom)?;self.items[i]=Some(v);
+            v.bounds(r.right,r.bottom)?;let v=Rc::new(v);self.display.items.borrow_mut()[i]=Some(Rc::downgrade(&v));self.items[i]=Some(v);self.display.select(self.display.selected.get())?;
         }
-        self.items[i].as_ref().ok_or_else(||"WMS chưa sẵn sàng.".into())
+        self.items[i].as_deref().ok_or_else(||"WMS chưa sẵn sàng.".into())
     }
-    fn get(&self,p:Page)->Result<&View>{self.items[p as usize].as_ref().ok_or_else(||"WMS chưa sẵn sàng.".into())}
+    fn get(&self,p:Page)->Result<&View>{self.items[p as usize].as_deref().ok_or_else(||"WMS chưa sẵn sàng.".into())}
     pub fn show(&mut self,p:Option<Page>)->Result<()>{
         if let Some(page)=p{self.ensure(page)?;}
-        for (i,v) in self.items.iter().enumerate(){if let Some(v)=v{v.visible(p.is_some_and(|p|p as usize==i))?;}}
-        self.shown=p;Ok(())
+        self.display.select(p)
     }
     pub fn resize(&self)->Result<()>{
         for (i,v) in self.items.iter().enumerate(){if let Some(v)=v{
@@ -103,6 +121,7 @@ pub trait Operator{
     fn status(&mut self,message:&str);
     fn confirm(&mut self,data:&Confirmation)->Decision;
     fn correction(&mut self,current:&str,all_skus:&[Match])->CorrectionDecision;
+    fn verify_print(&mut self,message:&str)->bool;
 }
 pub struct Scan{so:String,watched:Vec<String>,started:Instant,audit:SkuAudit,matches:Vec<Match>,all_skus:Vec<Match>,total:u32,finished:bool,failure:Option<String>,next:Instant}
 impl Scan{
@@ -320,7 +339,7 @@ fn run_inner(views:&mut Views,so:&str,generation:u64,c:Arc<AtomicBool>,op:&mut i
                 Decision::Print=>{if !can_print{return Err("Số kiện/phạm vi WMS không hợp lệ. Không in.".into());}break Some(now());}
             }
         }};
-        let confirmed_at=match confirmed_at{Some(t)=>t,None=>continue};
+        if confirmed_at.is_none(){continue;}
         still(views,generation,&c)?;
         let readback=print_peek(views.get(Page::Print)?,so)?;
         if !readback.ok||!readback.order_type_even||!readback.status_valid||!readback.sku_known||!readback.dialog_open||!readback.printable()||readback.cartons()!=p.cartons(){
@@ -329,13 +348,69 @@ fn run_inner(views:&mut Views,so:&str,generation:u64,c:Arc<AtomicBool>,op:&mut i
         still(views,generation,&c)?;
         let mut current_codes=store::read_watch(&root).map_err(storage)?.into_iter().map(|r|r.sku).collect::<Vec<_>>();current_codes.sort();
         if current_codes!=initial_codes{return Err("Danh sách SKU vừa thay đổi. Quét lại SO trước khi in.".into());}
-        op.status("ĐANG GỬI LỆNH IN · Không thao tác SO mới");
-        marker.mark()?;
-        perform(views.get(Page::Print)?,"__supraTemChanV1","PRINT_LABEL",so,None)?;
-        store.append_print(&PrintEntry{confirmed_at,so:so.into(),cartons:readback.finish}).map_err(|_|"Đã gửi lệnh in nhưng không lưu được lịch sử. Kiểm tra dữ liệu máy.".to_owned())?;
-        wait_print(views,so,generation,&c,None,"WMS xác nhận đóng hộp thoại",25,|p|!p.dialog_open)?;
-        marker.clear()?;
-        op.status("HOÀN TẤT GIAO DIỆN · Sẵn sàng nhập SO khác. Chưa xác minh tem vật lý.");
+        let total=readback.total;
+        let previous=store.print_progress(so).map_err(storage)?;
+        let mut progress=match previous{
+            Some(mut v)=>{
+                if let Some(row)=v.pending.clone(){
+                    if store.batch_saved(&row).map_err(storage)?{
+                        v.sent=row.batch.as_ref().ok_or("Thiếu phạm vi lượt in.")?.finish;v.pending=None;store.save_print_progress(&v).map_err(storage)?;
+                    }else{
+                        let b=row.batch.as_ref().ok_or("Thiếu phạm vi lượt in.")?;
+                        if op.verify_print(&format!("SO {so}: lượt kiện {}–{} chưa rõ kết quả. Chỉ chọn Có nếu đã kiểm tra WMS/máy in và xác nhận toàn bộ lượt này đã được gửi thành công. Không tự gửi lại.",b.begin,b.finish)){
+                            store.append_print(&row).map_err(storage)?;v.sent=b.finish;v.pending=None;store.save_print_progress(&v).map_err(storage)?;
+                        }else if op.verify_print(&format!("Chỉ chọn Có nếu đã xác minh KHÔNG có lệnh in nào được tiếp nhận cho kiện {}–{}. Cho phép gửi lượt này sau khi xác nhận tiếp tục?",b.begin,b.finish)){
+                            v.pending=None;store.save_print_progress(&v).map_err(storage)?;
+                        }else{return Err("Chưa xác minh được lượt trước. Không gửi lại lệnh in.".into());}
+                    }
+                }
+                if v.sent==v.total{
+                    if !op.verify_print(&format!("SO {so} đã hoàn tất {} kiện theo lịch sử. Xác nhận chủ động in lại toàn bộ?",v.total)){return Ok(());}
+                    PrintProgress{so:so.into(),attempt:uuid::Uuid::new_v4().simple().to_string(),total,sent:0,pending:None}
+                }else{
+                    if v.total!=total{return Err("Tổng kiện đã thay đổi so với lượt in dở. Kiểm tra WMS; không tự tiếp tục.".into());}
+                    if !op.verify_print(&format!("SO {so}: đã xác nhận {}/{} kiện. Tiếp tục từ kiện {}?",v.sent,total,v.sent+1)){return Ok(());}
+                    v
+                }
+            }
+            None=>PrintProgress{so:so.into(),attempt:uuid::Uuid::new_v4().simple().to_string(),total,sent:0,pending:None}
+        };
+        store.save_print_progress(&progress).map_err(storage)?;
+        while let Some((begin,finish))=workflow::next_batch(total,progress.sent){
+            still(views,generation,&c)?;
+            let batch=json!({"begin":begin,"finish":finish,"total":total});
+            let stage=format!("ĐANG IN · Lượt {}/{} · Kiện {begin}–{finish} · Đã gửi {}/{}",(begin-1)/100+1,workflow::batch_count(total),progress.sent,total);
+            op.status(&stage);
+            let v=views.get(Page::Print)?;
+            let peek=print_peek(v,so)?;
+            if !peek.dialog_open{
+                wait_print(views,so,generation,&c,None,"Nút in kiện hàng",25,|p|p.status_valid&&p.tab_selected&&p.print_count==1&&!p.dialog_open)?;
+                still(views,generation,&c)?;
+                perform(v,"__supraTemChanV1","OPEN_PRINT",so,None)?;
+                wait_print(views,so,generation,&c,None,"Mở lại Tùy chọn in nhãn",15,|p|p.dialog_open&&p.range_valid&&p.total==total)?;
+            }
+            still(views,generation,&c)?;
+            let set:Action=decode(v.eval(&format!("window.__supraTemChanV1?.perform('SET_BATCH',{}, {}) || {{ok:false}}",json!(so),batch))?)?;
+            if !set.ok{return Err("Không điền được phạm vi in. Chưa gửi lượt này.".into());}
+            wait_print(views,so,generation,&c,None,"Đối chiếu phạm vi in",15,|p|p.status_valid&&p.tab_selected&&p.sku_known&&p.sku_count==readback.sku_count&&p.dialog_open&&p.range_valid&&p.total==total&&p.begin==begin&&p.finish==finish)?;
+            still(views,generation,&c)?;
+            let mut codes=store::read_watch(&root).map_err(storage)?.into_iter().map(|r|r.sku).collect::<Vec<_>>();codes.sort();
+            if codes!=initial_codes{return Err("Danh sách SKU thay đổi. Dừng trước lượt tiếp theo.".into());}
+            let mut row=PrintEntry{confirmed_at:now(),so:so.into(),cartons:finish-begin+1,batch:Some(PrintBatch{attempt:progress.attempt.clone(),total,begin,finish})};
+            // Persist intent before the single non-idempotent dispatch. Never replay an uncertain intent.
+            progress.pending=Some(row.clone());store.save_print_progress(&progress).map_err(storage)?;
+            marker.mark()?;
+            still(views,generation,&c)?;
+            let action:Action=decode(v.eval(&format!("window.__supraTemChanV1?.perform('PRINT_LABEL',{}, {}) || {{ok:false}}",json!(so),batch))?)?;
+            if !action.ok{return Err(format!("Không xác nhận được lượt in ({}). Kiểm tra WMS trước khi tiếp tục.",safe_reason(&action.reason)));}
+            // A closed exact dialog is the existing UI completion signal, not physical printer acknowledgement.
+            wait_print(views,so,generation,&c,None,"WMS xác nhận đóng hộp thoại",25,|p|p.status_valid&&p.tab_selected&&!p.dialog_open)?;
+            row.confirmed_at=now();
+            store.append_print(&row).map_err(|_|"Đã gửi lệnh in nhưng không lưu được lịch sử. Kiểm tra dữ liệu máy.".to_owned())?;
+            progress.sent=finish;progress.pending=None;store.save_print_progress(&progress).map_err(storage)?;
+            marker.clear()?;
+        }
+        op.status("HOÀN TẤT GỬI LỆNH IN · Chưa xác minh tem vật lý.");
         return Ok(());
     }
 }
