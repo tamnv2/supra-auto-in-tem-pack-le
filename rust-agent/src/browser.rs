@@ -114,6 +114,7 @@ impl View{
     pub fn source(&self)->Result<String>{unsafe{let mut p=PWSTR::null();self.core.Source(&mut p).map_err(err)?;Ok(CoTaskMemPWSTR::from(p).to_string())}}
     pub fn bounds(&self,width:i32,height:i32)->Result<()>{unsafe{self.controller.SetBounds(RECT{left:0,top:0,right:width.max(1),bottom:height.max(1)}).map_err(err)}}
     pub fn visible(&self,show:bool)->Result<()>{
+        if self.visible.get()==show{return Ok(());}
         if show{self.resume()?;}
         unsafe{self.controller.SetIsVisible(show).map_err(err)?;}
         self.visible.set(show);Ok(())

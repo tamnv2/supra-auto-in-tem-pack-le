@@ -30,7 +30,7 @@ fn category(relative:&Path)->usize{
     let first=relative.components().next().map(|c|c.as_os_str().to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     match first.as_str(){
         "webview2-profile"=>0,"printhistory"=>1,"carton-corrections.jsonl"=>2,"sku-watch.json"=>3,
-        "ui-theme.txt"|"grid-widths.json"|"storage-size-cache.json"=>5,
+        "ui-theme.txt"|"browser-lock.txt"|"grid-widths.json"|"storage-size-cache.json"=>5,
         "history.jsonl"|"people.json"|"logs"|"recordings"=>6,
         s if s.starts_with("gather-")&&s.ends_with(".dpapi")=>4,_=>7
     }

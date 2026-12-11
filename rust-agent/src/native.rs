@@ -522,6 +522,7 @@ fn action_color(id:u16,text:&str)->u32{
         202|205|224|272|282|284|OK=>COLOR_GREEN,
         STOP|WEB_STOP|241|273|283|303=>COLOR_RED,
         222|302=>COLOR_AMBER,
+        226 if text.starts_with("MỞ")=>COLOR_AMBER,
         BACK if text.contains("SỬA")=>COLOR_AMBER,
         BACK|EXIT|275=>COLOR_GRAY,
         _=>COLOR_BLUE
@@ -532,7 +533,7 @@ fn action_icon(id:u16,text:&str)->Option<char>{
         100=>0xe8a5,101=>0xe774,102=>0xe713,104=>0xe7ba,106=>0xe946,
         330=>0xe8d4,331=>0xe72e,332=>0xe8b7,333=>0xe774,334=>0xe946,
         201|220=>if text.contains("ẨN"){0xed1a}else{0xe8a7},
-        202|205|224|OK=>0xe73e,203|225=>0xe71a,
+        202|205|224|OK=>0xe73e,203|225=>0xe71a,226=>if text.starts_with("MỞ"){0xe785}else{0xe72e},
         204|322=>0xe896,221=>0xe749,222|302=>0xe70f,223=>0xe8a9,
         241|273|283|303=>0xe74d,272|282=>0xe74e,274=>0xe72e,275=>0xe8ac,
         284=>0xe72e,301=>0xe710,321|248|950=>0xe8b7,
@@ -658,7 +659,7 @@ unsafe extern "system" fn main_proc(hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->LRESUL
                 if n.idFrom==HISTORY_DATE as usize&&n.code==DTN_DATETIMECHANGE{if BUSY.with(|b|b.get()){dispatch_aux(HISTORY_DATE);}else{enqueue(Event::Command(HISTORY_DATE));}}
             }LRESULT(0)
         }
-        WM_SIZE=>{enqueue(Event::Resize);LRESULT(0)}
+        WM_SIZE=>{if BUSY.with(|b|b.get()){dispatch_aux(0);}else{enqueue(Event::Resize);}LRESULT(0)}
         WM_DPICHANGED=>{
             if l.0!=0{let r=unsafe{&*(l.0 as *const RECT)};unsafe{let _=SetWindowPos(hwnd,None,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOZORDER|SWP_NOACTIVATE);}}
             enqueue(Event::Resize);LRESULT(0)

@@ -17,10 +17,11 @@ assert.doesNotMatch(script, /\b(?:localStorage|sessionStorage|document\.cookie)\
 assert.match(script,/dialogReason/);
 function fixture({status='Đã lưu trữ hàng sau đóng gói', total='4',
   begin='1', end='4', prints=1, confirmButtons=1, decorative=[],
-  omitStatusCaption=false, duplicateStatusTiles=false,sku='2',units='24',orderType='Chẵn',splitType=false,conflictingType=false}={}) {
+  omitStatusCaption=false, duplicateStatusTiles=false,sku='2',units='24',orderType='Chẵn',splitType=false,conflictingType=false,modalSo=null,afterPrintError=false,afterPrintDialog=false}={}) {
   const so='SOABC12345';
   let activeTab=false, dialogOpen=false, commandCount=0;
   const css={display:'block',visibility:'visible'};
+  class Input {get value(){return this._value;} set value(v){this._value=v;} dispatchEvent(){} }
   const make=(extra={})=>({
     isConnected:true,disabled:false,
     getClientRects:()=>[{}],getAttribute:(k)=>null,
@@ -38,18 +39,19 @@ function fixture({status='Đã lưu trữ hàng sau đóng gói', total='4',
     querySelector:()=>({textContent:'print'}),
     click:()=>{dialogOpen=true;}
   }));
-  const input1=make({value:begin});
-  const input2=make({value:end});
+  const input1=Object.assign(new Input(),make({value:begin}));
+  const input2=Object.assign(new Input(),make({value:end}));
   const confirms=Array.from({length:confirmButtons},()=>make({
     innerText:'In Nhãn', click:()=>{commandCount++;dialogOpen=false;}
   }));
   const dialog=make({
-    innerText:'Tùy chọn in nhãn Mã SO: '+so+' Tổng số thùng: '+total+
+    innerText:'Tùy chọn in nhãn Mã SO: '+(modalSo||so)+' Tổng số thùng: '+total+
       ' Số thùng bắt đầu: Số thùng kết thúc: In Nhãn Thoát',
     querySelectorAll:(q)=>q==='input[name="startPackage"]'?[input1]:
       q==='input[name="endPackage"]'?[input2]:
       q==='button'?confirms:[]
   });
+  const errorNotice=make({innerText:'In nhãn thất bại'});const unrelated=make({innerText:'Thông báo WMS'});
   const statusEl=make({tagName:'DIV'});
   const nodes=[
     ...(!omitStatusCaption?[{textContent:'Trạng thái:',parentElement:statusEl}]:[]),
@@ -68,8 +70,9 @@ function fixture({status='Đã lưu trữ hàng sau đóng gói', total='4',
         return [...(duplicateStatusTiles?[status,status]:[status]),...(orderType===null?[]:splitType?['Loại đơn hàng xuất:',orderType]:['Loại đơn hàng xuất: '+orderType])]
           .map(text=>make({innerText:text}));
       if(q==='button.app-table-action-button')return rows;
-      if(q==='mat-dialog-container')return dialogOpen?[dialog]:[];
+      if(q==='mat-dialog-container')return dialogOpen?[dialog]:afterPrintDialog&&commandCount>0?[unrelated]:[];
       if(q==='[role="dialog"]')return dialogOpen?[dialog]:[];
+      if(q==='mat-snack-bar-container,[role="alert"]')return afterPrintError&&commandCount>0?[errorNotice]:[];
       return [];
     }
   };
@@ -78,7 +81,7 @@ function fixture({status='Đã lưu trữ hàng sau đóng gói', total='4',
     getComputedStyle:()=>css,
     location:{protocol:'https:',hostname:'wms-supra.winmart.vn',
       pathname:'/sft3/app/saleorder/details/'+so,search:'?PickType=PickOrder'},
-    Number,String,RegExp,Array
+    Number,String,RegExp,Array,HTMLInputElement:Input,Event:class Event{}
   };
   vm.runInNewContext(script,context);
   return {api:window.__supraTemChanV1,so,
@@ -209,3 +212,33 @@ for(const status of ['Đã lấy hàng','Đã lưu trữ hàng sau đóng gói']
 }
 {const f=fixture({splitType:true});assert.equal(f.api.peek(f.so).orderTypeEven,true);}
 {const f=fixture({conflictingType:true});assert.equal(f.api.peek(f.so).orderTypeEven,false);}
+
+for(const total of [1,99,100,101,199,200,201,350,1000]){
+  const f=fixture({total:String(total),end:String(total)});
+  f.api.perform('TAB',f.so);
+  for(let begin=1;begin<=total;begin+=100){
+    assert.equal(f.api.perform('OPEN_PRINT',f.so).ok,true);
+    const b={begin,finish:Math.min(begin+99,total),total};
+    if(total>100 && begin===1)assert.equal(f.api.perform('PRINT_LABEL',f.so).ok,false);
+    assert.equal(f.api.perform('SET_BATCH',f.so,b).ok,true);
+    const p=f.api.peek(f.so);assert.equal(p.begin,b.begin);assert.equal(p.finish,b.finish);
+    assert.equal(f.api.perform('PRINT_LABEL',f.so,{...b,finish:b.finish+1}).ok,false);
+    assert.equal(f.api.perform('PRINT_LABEL',f.so,b).ok,true);
+    assert.equal(f.api.perform('PRINT_LABEL',f.so,b).ok,false);
+  }
+  assert.equal(f.commands(),Math.ceil(total/100));
+}
+{const f=fixture({total:'201',end:'201'});f.api.perform('TAB',f.so);f.api.perform('OPEN_PRINT',f.so);
+assert.equal(f.api.perform('SET_BATCH',f.so,{begin:1,finish:101,total:201}).ok,false);
+assert.equal(f.api.perform('SET_BATCH',f.so,{begin:101,finish:200,total:202}).ok,false);
+assert.equal(f.commands(),0);}
+
+{const f=fixture({modalSo:'SOABC12345EXTRA'});f.api.perform('TAB',f.so);f.api.perform('OPEN_PRINT',f.so);
+assert.equal(f.api.peek(f.so).rangeValid,false);assert.equal(f.api.perform('PRINT_LABEL',f.so).ok,false);assert.equal(f.commands(),0);}
+
+for(const option of [{afterPrintError:true},{afterPrintDialog:true}]){
+ const f=fixture(option);f.api.perform('TAB',f.so);f.api.perform('OPEN_PRINT',f.so);
+ assert.equal(f.api.perform('PRINT_LABEL',f.so).ok,true);
+ const p=f.api.peek(f.so);assert.equal(p.printFailure||p.blockingDialog,true);
+ assert.equal(f.api.perform('OPEN_PRINT',f.so).ok,false);assert.equal(f.commands(),1);
+}

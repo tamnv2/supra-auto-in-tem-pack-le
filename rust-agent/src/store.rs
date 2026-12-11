@@ -1,7 +1,7 @@
 //! Compatible local business records. No technical logs, uploads, or credentials.
 use chrono::{NaiveDate, NaiveDateTime};
 use serde::{Serialize, Deserialize, de::DeserializeOwned};
-use std::{collections::{HashMap,HashSet},fs::{self,OpenOptions},io::{self,BufRead,BufReader,Write},path::{Path,PathBuf}};
+use std::{cell::RefCell,collections::{HashMap,HashSet},fs::{self,OpenOptions},io::{self,BufRead,BufReader,Write},path::{Path,PathBuf}};
 use crate::workflow::{valid_code,valid_so};
 fn invalid() -> io::Error { io::Error::new(io::ErrorKind::InvalidData,"Dữ liệu nghiệp vụ không hợp lệ.") }
 fn json_err(_:serde_json::Error)->io::Error { invalid() }
@@ -19,10 +19,37 @@ fn append<T:Serialize>(path:&Path,row:&T)->io::Result<()> {
 pub fn root()->io::Result<PathBuf> {Ok(crate::storage::location()?.root)}
 #[derive(Clone,Serialize,Deserialize,Debug,PartialEq,Eq)]
 #[serde(rename_all="PascalCase")]
-pub struct PrintEntry {pub confirmed_at:String, #[serde(rename="SO")] pub so:String,pub cartons:u32}
-impl PrintEntry {
-    fn day(&self)->io::Result<NaiveDate>{if self.cartons==0 || !valid_so(&self.so){return Err(invalid());}Ok(timestamp(&self.confirmed_at)?.date())}
+pub struct PrintEntry {
+    pub confirmed_at:String, #[serde(rename="SO")] pub so:String,pub cartons:u32,
+    #[serde(default,skip_serializing_if="Option::is_none")] pub batch:Option<PrintBatch>
 }
+#[derive(Clone,Serialize,Deserialize,Debug,PartialEq,Eq)]
+#[serde(rename_all="PascalCase")]
+pub struct PrintBatch {pub attempt:String,pub total:u32,pub begin:u32,pub finish:u32}
+impl PrintEntry{
+    pub fn batch_label(&self)->String{self.batch.as_ref().map(|b|format!("{}/{}",(b.begin-1)/100+1,crate::workflow::batch_count(b.total))).unwrap_or_default()}
+}
+#[derive(Clone,Serialize,Deserialize,Debug,PartialEq,Eq)]
+pub struct PrintProgress{pub so:String,pub attempt:String,pub total:u32,pub sent:u32,pub pending:Option<PrintEntry>}
+impl PrintProgress{
+    fn valid(&self)->bool{
+        valid_so(&self.so)&&!self.attempt.is_empty()&&self.total>0&&self.sent<=self.total&&
+        (self.sent==self.total||self.sent%100==0)&&self.pending.as_ref().map_or(true,|r|{
+            r.day().is_ok()&&r.so==self.so&&r.batch.as_ref().is_some_and(|b|b.attempt==self.attempt&&b.total==self.total&&crate::workflow::next_batch(self.total,self.sent)==Some((b.begin,b.finish)))
+        })
+    }
+}
+impl PrintEntry {
+    fn day(&self)->io::Result<NaiveDate>{
+        if self.cartons==0||!valid_so(&self.so){return Err(invalid());}
+        if let Some(b)=&self.batch{
+            if b.attempt.is_empty()||b.begin==0||crate::workflow::next_batch(b.total,b.begin-1)!=Some((b.begin,b.finish))||self.cartons!=b.finish-b.begin+1{return Err(invalid());}
+        }
+        Ok(timestamp(&self.confirmed_at)?.date())
+    }
+}
+// Read historical SO identifiers once per process/root, not on each scan. Never invent old batch ranges.
+thread_local!{static HISTORY_SO:RefCell<Option<(PathBuf,HashSet<String>)>>=RefCell::new(None);}
 pub struct BusinessStore { root:PathBuf }
 impl BusinessStore {
     pub fn new(root:PathBuf)->Self{Self{root}}
@@ -35,7 +62,53 @@ impl BusinessStore {
     }
     pub fn append_print(&mut self,row:&PrintEntry)->io::Result<()>{
         let day=row.day()?;fs::create_dir_all(self.history_dir())?;
-        append(&self.history_dir().join(format!("{day}.jsonl")),row)
+        if row.batch.is_some()&&self.batch_saved(row)?{return Ok(());}
+        append(&self.history_dir().join(format!("{day}.jsonl")),row)?;
+        HISTORY_SO.with(|cache|{if let Some((root,codes))=cache.borrow_mut().as_mut(){if root==&self.root{codes.insert(row.so.clone());}}});Ok(())
+    }
+    pub fn batch_saved(&self,row:&PrintEntry)->io::Result<bool>{
+        let Some(b)=&row.batch else{return Ok(false);};
+        let rows=self.prints(row.day()?)?;
+        let mut found=false;
+        for r in rows{if r.so==row.so&&r.batch.as_ref().is_some_and(|v|v.attempt==b.attempt&&v.begin==b.begin){
+            if r.batch!=row.batch||r.cartons!=row.cartons{return Err(invalid());}found=true;
+        }}Ok(found)
+    }
+    pub fn historical_so(&self,so:&str)->io::Result<bool>{
+        if !valid_so(so){return Err(invalid());}
+        HISTORY_SO.with(|cache|{
+            let mut cache=cache.borrow_mut();
+            if cache.as_ref().map_or(true,|(root,_)|root!=&self.root){
+                let mut codes=HashSet::new();
+                match fs::read_dir(self.history_dir()){
+                    Ok(entries)=>for e in entries{let p=e?.path();if p.extension().and_then(|v|v.to_str())==Some("jsonl"){
+                        for r in lines::<PrintEntry>(&p)?{r.day()?;codes.insert(r.so);}
+                    }},
+                    Err(e)if e.kind()==io::ErrorKind::NotFound=>{},
+                    Err(e)=>return Err(e),
+                }
+                *cache=Some((self.root.clone(),codes));
+            }
+            Ok(cache.as_ref().is_some_and(|(_,codes)|codes.contains(so)))
+        })
+    }
+    fn progress_path(&self,so:&str)->io::Result<PathBuf>{
+        if !valid_so(so){return Err(invalid());}
+        Ok(self.history_dir().join("progress").join(format!("so-{so}.json")))
+    }
+    pub fn print_progress(&self,so:&str)->io::Result<Option<PrintProgress>>{
+        let p=self.progress_path(so)?;
+        let f=match fs::File::open(p){Ok(f)=>f,Err(e)if e.kind()==io::ErrorKind::NotFound=>return Ok(None),Err(e)=>return Err(e)};
+        let v:PrintProgress=serde_json::from_reader(f).map_err(json_err)?;
+        if !v.valid()||v.so!=so{return Err(invalid());}Ok(Some(v))
+    }
+    pub fn save_print_progress(&self,v:&PrintProgress)->io::Result<()>{
+        if !v.valid(){return Err(invalid());}
+        let path=self.progress_path(&v.so)?;let dir=path.parent().ok_or_else(invalid)?;
+        fs::create_dir_all(dir)?;
+        let mut tmp=tempfile::NamedTempFile::new_in(dir)?;
+        serde_json::to_writer(tmp.as_file_mut(),v).map_err(json_err)?;
+        tmp.as_file_mut().sync_all()?;tmp.persist(path).map_err(|e|e.error)?;Ok(())
     }
     pub fn corrections(&self,from:Option<NaiveDate>,to:Option<NaiveDate>)->io::Result<Vec<Correction>>{
         if matches!((from,to),(Some(a),Some(b)) if a>b){return Err(invalid());}
@@ -112,10 +185,19 @@ mod tests{
     #[test]fn history_newest_first_even_when_appended_out_of_order(){
         let d=tempfile::tempdir().unwrap();let mut store=BusinessStore::new(d.path().into());
         for (so,confirmed_at) in [("SO123","2026-12-06T20:00:00"),("SO124","2026-12-06T21:00:00"),("SO125","2026-12-06T19:00:00"),("SO126","2026-12-06T21:00:00")]{
-            store.append_print(&PrintEntry{so:so.into(),confirmed_at:confirmed_at.into(),cartons:2}).unwrap();
+            store.append_print(&PrintEntry{so:so.into(),confirmed_at:confirmed_at.into(),cartons:2,batch:None}).unwrap();
         }
         let rows=store.prints(NaiveDate::from_ymd_opt(2026,12,6).unwrap()).unwrap();
         assert_eq!(rows.iter().map(|r|r.so.as_str()).collect::<Vec<_>>(),vec!["SO126","SO124","SO123","SO125"]);
+    }
+    #[test]fn batch_progress_durable_and_idempotent(){
+        let d=tempfile::tempdir().unwrap();let mut store=BusinessStore::new(d.path().into());
+        let row=PrintEntry{confirmed_at:NOW.into(),so:"SO123".into(),cartons:100,batch:Some(PrintBatch{attempt:"a".into(),total:201,begin:1,finish:100})};
+        let mut p=PrintProgress{so:"SO123".into(),attempt:"a".into(),total:201,sent:0,pending:Some(row.clone())};
+        store.save_print_progress(&p).unwrap();assert_eq!(store.print_progress("SO123").unwrap(),Some(p.clone()));
+        store.append_print(&row).unwrap();store.append_print(&row).unwrap();assert!(store.batch_saved(&row).unwrap());
+        p.sent=100;p.pending=None;store.save_print_progress(&p).unwrap();
+        assert_eq!(store.print_progress("SO123").unwrap(),Some(p));assert_eq!(store.prints(row.day().unwrap()).unwrap().len(),1);assert!(store.historical_so("SO123").unwrap());assert!(!store.historical_so("SO999").unwrap());
     }
     #[test]fn wire_format(){
         let r:PrintEntry=serde_json::from_str(r#"{"ConfirmedAt":"2026-12-06T20:00:00","SO":"SO123","Cartons":2}"#).unwrap();
